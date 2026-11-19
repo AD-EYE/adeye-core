@@ -11,6 +11,7 @@ std::unique_ptr<RecoveryGate> recovery_gate;
 #include <std_msgs/Float64.h>
 #include <std_msgs/String.h>
 #include "PID.h"
+#include "goal_stop_acceleration.h"
 // #include <PID.h>
 #include <functional>
 
@@ -270,14 +271,22 @@ public:
         double target = linear_speed_target_;
         if (goal_stop_enabled_ && has_goal_speed_limit_) {
             target = std::copysign(std::min(std::abs(target), goal_speed_limit_), target);
+            try {
+                sendAcceleration(goal_stop_acceleration_.update(std::abs(target), linear_speed_current_, ros::WallTime::now().toSec()));
+            } catch (const std::exception& error) {
+                ROS_ERROR_THROTTLE(5.0, "Goal-stop acceleration not sent: %s", error.what());
+            }
+            return;
         }
         accelPIDController.setTarget(target);
         accelPIDController.tick();
     }
 
-    void enableGoalStop(bool enabled, ros::NodeHandle* nh) {
+    void enableGoalStop(bool enabled, ros::NodeHandle* nh, double deceleration = 0.5,
+                        double gain = 1.0, double jerk = 0.5, double stopped_speed = 0.1) {
         goal_stop_enabled_ = enabled;
         if (enabled) {
+            goal_stop_acceleration_ = GoalStopAcceleration(deceleration, gain, jerk, stopped_speed);
             pub_goal_stop_acceleration = nh->advertise<std_msgs::Float64>(
                 "/adeye/goal_stop_acceleration", 1);
         }
@@ -295,6 +304,8 @@ public:
                 linear_speed_target_ = 0.0;
             }
             has_goal_speed_limit_ = false;
+            goal_stop_acceleration_.reset();
+            accelPIDController.resetForRecovery();
             goal_speed_limit_ = 0.0;
             return;
         }
@@ -303,6 +314,10 @@ public:
             return;
         }
         // For the same goal, the speed limit may go down but not back up.
+        if (!has_goal_speed_limit_) {
+            goal_stop_acceleration_.reset();
+            accelPIDController.resetForRecovery();
+        }
         goal_speed_limit_ = has_goal_speed_limit_
             ? std::min(goal_speed_limit_, msg->data) : msg->data;
         has_goal_speed_limit_ = true;
@@ -418,6 +433,7 @@ public:
         linear_speed_target_ = angular_speed_target_ = 0.0;
         accelPIDController.resetForRecovery();
         has_goal_speed_limit_ = false; goal_speed_limit_ = 0.0;
+        goal_stop_acceleration_.reset();
         const std::string cancelled = active_acceleration_fault;
         active_acceleration_fault.clear();
         acceleration_offset = acceleration_saturation = acceleration_oscillation = frozen_acceleration = last_unfaulted_acceleration = 0.0;
@@ -433,6 +449,7 @@ private:
     bool goal_stop_enabled_ = false;
     bool has_goal_speed_limit_ = false;
     double goal_speed_limit_ = 0.0;
+    GoalStopAcceleration goal_stop_acceleration_;
 
     double P_, I_, D_;
 
@@ -489,7 +506,12 @@ int main(int argc, char** argv) {
     VehicleController ttv(&nh,P,I,D);
     bool enable_goal_stop = false;
     private_nh.param("enable_goal_stop", enable_goal_stop, false);
-    ttv.enableGoalStop(enable_goal_stop, &nh);
+    double goal_deceleration, goal_gain, goal_jerk, goal_stopped_speed;
+    private_nh.param("goal_stop_deceleration_mps2", goal_deceleration, 0.5);
+    private_nh.param("goal_stop_speed_gain", goal_gain, 1.0);
+    private_nh.param("goal_stop_jerk_mps3", goal_jerk, 0.5);
+    private_nh.param("goal_stop_stopped_speed_mps", goal_stopped_speed, 0.1);
+    ttv.enableGoalStop(enable_goal_stop, &nh, goal_deceleration, goal_gain, goal_jerk, goal_stopped_speed);
     ros::Subscriber sub_goal_speed_limit;
     if (enable_goal_stop) {
         sub_goal_speed_limit = nh.subscribe(

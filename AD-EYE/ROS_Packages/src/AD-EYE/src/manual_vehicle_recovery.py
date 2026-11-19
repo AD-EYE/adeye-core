@@ -16,6 +16,8 @@ ACTORS = frozenset(["vicontroller", "controlswitch", "ctrlcmdrepublisher", "vehi
                    "steeringfaultproxylive", "steeringfaultproxyrecorded", "accelerationfaultproxylive",
                    "recordedaccelerationfaultproxy", "sensorfaultinjectionmanager", "lidarfaultinjectionmanager",
                    "gnssfaultinjectionmanager", "physicalgoalstopmonitor"])
+REQUEST_TOPIC = "/adeye/vehicle_recovery_request"
+REPLY_TOPIC = "/adeye/vehicle_recovery_reply"
 
 
 def validate_reset(snapshot, confirmation):
@@ -75,12 +77,18 @@ class ManualVehicleRecovery(object):
         self.launcher = roslaunch.scriptapi.ROSLaunch()
         self.launcher.start()
         self.failed_ack = False
+        self.request_session = uuid.uuid4().hex
+        self.request_nonce = uuid.uuid4().hex
+        self.topic_replies = {}
+        self.latest_topic_reply = None
         self.control = rospy.Publisher(CONTROL, String, queue_size=10, latch=True)
         self.status_pub = rospy.Publisher("/adeye/vehicle_recovery_operation_status", String, queue_size=1, latch=True)
+        self.reply_pub = rospy.Publisher(REPLY_TOPIC, String, queue_size=10)
         self.subs = [
             rospy.Subscriber("/adeye/vehicle_recovery_inputs", String, self.inputs, queue_size=1),
             rospy.Subscriber("/adeye/vehicle_recovery_ack", String, self.ack, queue_size=50),
-            rospy.Subscriber("/adeye/vehicle_recovery_gui_state", String, self.gui_state, queue_size=50)]
+            rospy.Subscriber("/adeye/vehicle_recovery_gui_state", String, self.gui_state, queue_size=50),
+            rospy.Subscriber(REQUEST_TOPIC, String, self.topic_request, queue_size=10)]
         self.service = rospy.Service("/adeye/recover_to_ready", SetBool, self.request)
         self.timer = rospy.Timer(rospy.Duration(1.0), lambda event: self.publish_status())
         rospy.on_shutdown(self.close)
@@ -123,6 +131,12 @@ class ManualVehicleRecovery(object):
 
     def publish_status(self):
         with self.lock:
+            snapshot = self.snapshot or {}
+            try:
+                validate_reset(self.snapshot, True)
+                blocker = ""
+            except ValueError as error:
+                blocker = str(error)
             status = {"phase": self.phase, "detail": self.detail, "token": self.token,
                       "held": bool(self.token and self.phase != "complete"),
                       "enabled": True, "automatic_recovery": False,
@@ -132,8 +146,54 @@ class ManualVehicleRecovery(object):
                                              ["brake_interrupt", "accelerator_interrupt", "steering_interrupt"]},
                       "waiting_for_cleanup": sorted(name for name in self.required if (name, "prepared") not in self.acks) if self.phase == "preparing" else [],
                       "can_sample_freshness_verified": False,
+                      "vehicle_state": snapshot.get("state"), "vehicle_reason": snapshot.get("reason"),
+                      "speed_mps": snapshot.get("speed_mps"), "ad_mode_state": snapshot.get("ad_mode_state"),
+                      "request_blocker": blocker,
+                      "request_session": getattr(self, "request_session", None),
+                      "request_nonce": getattr(self, "request_nonce", None),
+                      "topic_request": getattr(self, "latest_topic_reply", None),
                       "wall_time_s": time.time()}
         self.status_pub.publish(self.String(data=json.dumps(status)))
+
+    def topic_request(self, message):
+        """Accept one explicit GUI request; never repeat a restart on replay."""
+        try:
+            value = json.loads(message.data)
+            if not isinstance(value, dict) or value.get("schema_version") != 1 or value.get("data") is not True: return
+            request_id = value.get("request_id")
+            if not isinstance(request_id, (str, type(u""))) or len(request_id) != 32 or any(c not in "0123456789abcdef" for c in request_id): return
+            with self.lock:
+                if value.get("request_session") != self.request_session: return
+                previous = self.topic_replies.get(request_id)
+                if previous:
+                    self.reply_pub.publish(self.String(data=json.dumps(previous)))
+                    return
+                if value.get("request_nonce") != self.request_nonce:
+                    reply = dict(schema_version=1, request_session=self.request_session, request_id=request_id,
+                                 phase="result", success=False, message="Request no longer matches the manager. Check its current status before pressing recovery again.")
+                    self.reply_pub.publish(self.String(data=json.dumps(reply)))
+                    return
+                # Consume the displayed request token before calling the existing
+                # service handler. Old messages cannot start another recovery.
+                self.request_nonce = uuid.uuid4().hex
+                reply = dict(schema_version=1, request_session=self.request_session, request_id=request_id,
+                             phase="accepted", success=None, message="Request received; checking recovery conditions")
+                self.topic_replies[request_id] = reply
+                self.latest_topic_reply = reply
+            self.reply_pub.publish(self.String(data=json.dumps(reply)))
+            self.publish_status()
+            result = self.request(type("OperatorRequest", (object,), {"data": True})())
+            with self.lock:
+                reply = dict(reply, phase="result", success=result.success, message=result.message)
+                self.topic_replies[request_id] = reply
+                self.latest_topic_reply = reply
+                # The one-use request token still prevents replay after eviction.
+                if len(self.topic_replies) > 128:
+                    old = next(key for key in self.topic_replies if key != request_id)
+                    self.topic_replies.pop(old)
+            self.reply_pub.publish(self.String(data=json.dumps(reply)))
+            self.publish_status()
+        except (ValueError, TypeError, AttributeError): return
 
     def stage(self, phase, detail):
         with self.lock:

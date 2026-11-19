@@ -58,8 +58,10 @@ class FaultInjectionManager:
             1, int(rospy.get_param("~fault_log_keep_files", 20))
         )
         self.fault_log_heartbeat_s = max(
-            0.0, float(rospy.get_param("~fault_log_heartbeat_s", 5.0))
+            0.0, float(rospy.get_param("~fault_log_heartbeat_s", 0.0))
         )
+        # Keep changing values on the live status topics, not in the event log.
+        self.fault_log_verbose = rospy.get_param("~fault_log_verbose", False)
         self.fault_log_value_change_min_interval_s = max(
             0.0,
             float(
@@ -257,18 +259,18 @@ class FaultInjectionManager:
         previous_value, previous_time = previous
         value_changed = value != previous_value
         elapsed = now - previous_time
-        if value_changed and elapsed >= self.fault_log_value_change_min_interval_s:
+        if self.fault_log_verbose and value_changed and elapsed >= self.fault_log_value_change_min_interval_s:
             self._last_fault_log_entries[fault] = (value, now)
             return True
 
-        if elapsed >= self.fault_log_heartbeat_s:
+        if self.fault_log_heartbeat_s > 0.0 and elapsed >= self.fault_log_heartbeat_s:
             self._last_fault_log_entries[fault] = (value, now)
             return True
 
         return False
 
     def logFault(self, fault, value, force=False):
-        """Log fault transitions plus bounded periodic heartbeat records."""
+        """Save fault events; repeated value samples are off by default."""
 
         # ROS callbacks may run together. Do not close or rotate a file mid-write.
         with self._fault_log_lock:
@@ -299,8 +301,14 @@ class FaultInjectionManager:
         source = status.get("source", "unknown")
         fault = status.get("fault", "unknown")
         event = status.get("event", "unknown")
+        # Proxies still publish these updates for the GUI. Do not copy every
+        # countdown or changing output into the file, console and log topics.
+        if event == "active" and not self.fault_log_verbose:
+            return
         log_key = "PHYSICAL_FAULT_STATUS:{}:{}".format(source, fault)
-        self.logFault(log_key, msg.data, force=(event != "active"))
+        if event == "limits":
+            log_key += ":limits"
+        self.logFault(log_key, msg.data, force=(event not in ("active", "limits")))
 
     ##########################################################################
     # EMERGENCY STATE CALLBACK

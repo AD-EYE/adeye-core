@@ -260,4 +260,73 @@ class ResetSourceGuards(unittest.TestCase):
         self.assertIn("self.old_boot.startswith(str(pid)", source)
 
 
+class TopicRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.node = manual.ManualVehicleRecovery.__new__(manual.ManualVehicleRecovery)
+        node = self.node
+        node.lock = threading.RLock(); node.operation_lock = threading.Lock()
+        node.request_session = "a" * 32; node.request_nonce = "b" * 32
+        node.topic_replies = {}; node.latest_topic_reply = None
+        node.snapshot = sample(); node.phase = "idle"; node.detail = "Ready"; node.token = ""
+        node.required = set(); node.acks = {}
+        node.String = lambda **kwargs: Obj(**kwargs)
+        node.Response = lambda **kwargs: Obj(**kwargs)
+        self.replies, self.statuses, self.calls = [], [], []
+        node.reply_pub = Obj(publish=lambda msg: self.replies.append(json.loads(msg.data)))
+        node.status_pub = Obj(publish=lambda msg: self.statuses.append(json.loads(msg.data)))
+        def request(value):
+            self.calls.append(value.data)
+            manual.validate_reset(node.snapshot, value.data)
+            return Obj(success=True, message="INITIALIZING")
+        node.request = request
+
+    def message(self, **changes):
+        value = dict(schema_version=1, request_session="a" * 32, request_nonce="b" * 32,
+                     request_id="c" * 32, data=True)
+        value.update(changes)
+        return Obj(data=json.dumps(value))
+
+    def test_topic_calls_existing_handler_once_and_reports_acceptance_and_result(self):
+        self.node.topic_request(self.message())
+        self.assertEqual(self.calls, [True])
+        self.assertEqual([reply["phase"] for reply in self.replies], ["accepted", "result"])
+        self.assertTrue(self.replies[-1]["success"])
+        self.assertNotEqual(self.node.request_nonce, "b" * 32)
+        self.node.topic_request(self.message())
+        self.assertEqual(self.calls, [True])
+        self.assertEqual(self.replies[-1]["phase"], "result")
+
+    def test_old_session_bad_payload_and_missing_human_request_do_nothing(self):
+        for changes in [dict(request_session="old"), dict(data=False), dict(data=1), dict(request_id="bad"), dict(schema_version=2)]:
+            self.node.topic_request(self.message(**changes))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.replies, [])
+
+    def test_consumed_nonce_cannot_be_reused_with_a_new_request_id(self):
+        self.node.topic_request(self.message())
+        self.node.topic_request(self.message(request_id="d" * 32))
+        self.assertEqual(self.calls, [True])
+        self.assertFalse(self.replies[-1]["success"])
+        self.assertIn("no longer matches", self.replies[-1]["message"])
+
+    def test_backend_rejection_is_returned_without_starting_cleanup_or_reset(self):
+        self.node.request = manual.ManualVehicleRecovery.request.__get__(self.node)
+        self.node.snapshot = sample(speed_mps=2)
+        self.node.topic_request(self.message())
+        self.assertFalse(self.replies[-1]["success"])
+        self.assertIn("standstill", self.replies[-1]["message"])
+        self.assertEqual(self.node.phase, "idle")
+        self.assertEqual(self.node.token, "")
+
+    def test_status_separates_vehicle_state_from_recovery_and_shows_blocker(self):
+        self.node.snapshot = sample(state="ENGAGED", speed_mps=2, ad_mode_state=1)
+        self.node.publish_status()
+        status = self.statuses[-1]
+        self.assertEqual(status["phase"], "idle")
+        self.assertEqual(status["vehicle_state"], "ENGAGED")
+        self.assertEqual(status["speed_mps"], 2)
+        self.assertIn("FAULT", status["request_blocker"])
+        self.assertEqual(status["request_session"], "a" * 32)
+
+
 if __name__ == "__main__": unittest.main()

@@ -21,11 +21,12 @@ class AvailabilityTests(unittest.TestCase):
         self.fixture, self.node = fixture, fixture.node
         rospy = self.node.command_callback.__globals__["rospy"]
         rospy.get_name = lambda: "/sensor_fault_injection_manager"
-        self.services, self.control_requests = {}, []
+        self.services, self.control_requests, self.reservation_replies = {}, [], []
         coordinator = [None]
         class Publisher(object):
             def __init__(pub, topic): pub.topic = topic
             def publish(pub, message):
+                if pub.topic == "/adeye/test_configuration/reservation_reply": self.reservation_replies.append(json.loads(message.data))
                 if pub.topic == "/adeye/fault_availability_state" and coordinator[0]: coordinator[0].state_callback(message)
                 if pub.topic == "/adeye/fault_availability_control":
                     self.control_requests.append(json.loads(message.data))
@@ -54,6 +55,70 @@ class AvailabilityTests(unittest.TestCase):
                 else: sys.modules[key] = value
 
     def set(self, enabled): return self.coordinator.set_service("LIDAR_RANGE_M_command", enabled)
+
+    def topic_request(self, action="reserve", request_id="b" * 32, token=None, **changes):
+        request = dict(schema_version=1, session_id=self.coordinator.owner, request_id=request_id,
+                       action=action, fault="LIDAR_RANGE_M_command", token=token or request_id)
+        request.update(changes)
+        self.coordinator.reservation_callback(Obj(data=json.dumps(request)))
+
+    def test_topic_reservation_and_release_use_existing_conflict_checks(self):
+        self.topic_request()
+        self.assertTrue(self.reservation_replies[-1]["success"])
+        self.assertEqual(self.reservation_replies[-1]["message"], "/adeye/test_configuration/release/" + "b" * 32)
+        self.assertFalse(self.set(False).success)
+        self.topic_request(request_id="c" * 32)
+        self.assertFalse(self.reservation_replies[-1]["success"])
+        self.topic_request("release", request_id="d" * 32, token="b" * 32)
+        self.assertTrue(self.reservation_replies[-1]["success"])
+        self.assertTrue(self.set(False).success)
+        self.assertEqual(self.control_requests[-1]["operation"], "set")
+
+    def test_topic_replies_are_repeatable_without_creating_another_reservation(self):
+        self.topic_request(); first = self.reservation_replies[-1]
+        self.topic_request()
+        self.assertEqual(self.reservation_replies[-1], first)
+        self.assertEqual(len(self.coordinator.reservations), 1)
+        self.topic_request("release", "c" * 32, "b" * 32)
+        self.topic_request("release", "c" * 32, "b" * 32)
+        self.assertTrue(self.reservation_replies[-1]["success"])
+        self.assertEqual(self.coordinator.reservations, {})
+        self.assertEqual(self.control_requests, [])
+
+    def test_topic_wrong_session_invalid_requests_and_reused_ids_are_ignored(self):
+        self.topic_request(session_id="old-session")
+        self.topic_request(request_id="bad")
+        self.topic_request(action="set")
+        self.topic_request(fault="unknown")
+        self.assertEqual(self.reservation_replies, [])
+        self.topic_request()
+        self.topic_request(fault="LIDAR_NOISE_STDDEV_M_command")
+        self.assertEqual(len(self.reservation_replies), 1)
+
+    def test_topic_cancellation_before_reserve_prevents_late_scheduling(self):
+        self.topic_request("release", "c" * 32, "b" * 32)
+        self.topic_request()
+        self.assertFalse(self.reservation_replies[-1]["success"])
+        self.assertEqual(self.coordinator.reservations, {})
+
+    def test_topic_disabled_busy_and_configuration_in_progress_are_rejected(self):
+        self.assertTrue(self.set(False).success)
+        self.topic_request()
+        self.assertFalse(self.reservation_replies[-1]["success"])
+        self.assertTrue(self.set(True).success)
+        self.node.recovery_hold = True
+        self.gate.publish()
+        self.topic_request(request_id="c" * 32)
+        self.assertFalse(self.reservation_replies[-1]["success"])
+        self.coordinator.operation_lock.acquire()
+        try: self.topic_request(request_id="d" * 32)
+        finally: self.coordinator.operation_lock.release()
+        self.assertFalse(self.reservation_replies[-1]["success"])
+
+    def test_topic_requests_do_not_release_someone_elses_reservation(self):
+        self.topic_request()
+        self.topic_request("release", "c" * 32, "d" * 32)
+        self.assertEqual(self.coordinator.reservations["LIDAR_RANGE_M_command"], "b" * 32)
 
     def test_old_boot_cannot_replace_new_controller_confirmation(self):
         old = self.coordinator.resolve("LIDAR_RANGE_M_command")

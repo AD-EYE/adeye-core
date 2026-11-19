@@ -43,10 +43,42 @@ class ProgressTests(unittest.TestCase):
         self.assertGreater(p.update(20, 5, 1)["approach_distance_m"], 20)
         self.assertEqual(p.state, "APPROACHING")
 
+    def test_gradual_acceleration_buildup_is_included_in_approach_margin(self):
+        slow_ramp = monitor.GoalProgress(command_jerk=0.25)
+        fast_ramp = monitor.GoalProgress(command_jerk=1.0)
+        slow = slow_ramp.update(10, 3, 0)
+        fast = fast_ramp.update(10, 3, 0)
+        self.assertGreater(slow["approach_distance_m"], fast["approach_distance_m"])
+        self.assertLess(slow["suggested_speed_limit_mps"], fast["suggested_speed_limit_mps"])
+
     def test_zero_speed_alone_is_not_arrival(self):
         p = monitor.GoalProgress()
         self.assertEqual(p.update(10, 0, 0)["progress_state"], "DRIVING")
         self.assertEqual(p.update(10, 0, 10)["progress_state"], "DRIVING")
+
+    def test_stationary_short_goal_approach_is_information_only(self):
+        for distance in [1.000001, 1.5, 2, 3, 5]:
+            p = monitor.GoalProgress()
+            result = p.update(distance, 0, 0)
+            self.assertEqual(result["progress_state"], "APPROACHING")
+            self.assertFalse(result["would_request_stop"])
+            self.assertGreater(result["suggested_speed_limit_mps"], 0)
+
+    def test_speed_reaching_allowance_starts_stop_request_and_keeps_it_latched(self):
+        p = monitor.GoalProgress()
+        self.assertFalse(p.update(3, 0, 0)["would_request_stop"])
+        self.assertFalse(p.update(3, 0.5, 1)["would_request_stop"])
+        self.assertTrue(p.update(3, 1.0, 2)["would_request_stop"])
+        self.assertTrue(p.update(10, 0, 3)["would_request_stop"])
+        p.reset()
+        self.assertFalse(p.update(3, 0, 4)["would_request_stop"])
+
+    def test_leaving_approach_area_before_slowing_keeps_normal_control(self):
+        p = monitor.GoalProgress()
+        p.update(3, 0, 0)
+        result = p.update(6, 0, 1)
+        self.assertEqual(result["progress_state"], "DRIVING")
+        self.assertFalse(result["would_request_stop"])
 
     def test_arrival_requires_speed_and_time(self):
         p = monitor.GoalProgress()
@@ -109,6 +141,8 @@ class InputTests(unittest.TestCase):
         n.goal_id = 1
         n.new_goal_pending = False
         n.goal_error = n.pose_error = n.speed_error = n.ad_error = None
+        n.route = None; n.route_signature = n.previous_route_signature = None
+        n.route_error = None; n.route_frame = "map"; n.route_goal_match = 10; n.route_corridor = 3
 
     def tearDown(self):
         monitor.time.time = self.saved_time
@@ -217,6 +251,72 @@ class InputTests(unittest.TestCase):
         self.node.goal = pose(0)
         self.node.control_limit(self.node.status())
 
+    def test_nearby_goal_does_not_latch_zero_cap_while_stationary(self):
+        n = self.node; n.control_enabled = True; n.speed.twist.linear.x = 0
+        n.goal_callback(pose(3))
+        status = n.status()
+        self.assertIsNone(n.control_limit(status))
+        self.assertFalse(status["goal_stop_latched"])
+        self.assertEqual(status["control_phase"], "APPROACHING_NORMAL_CONTROL")
+        n.speed.twist.linear.x = 0.5
+        self.assertIsNone(n.control_limit(n.status()))
+        n.speed.twist.linear.x = 1.0
+        status = n.status()
+        self.assertEqual(n.control_limit(status), 1.0)
+        self.assertTrue(status["goal_stop_latched"])
+        self.assertEqual(status["control_phase"], "STOPPING_CONTROL")
+
+    def test_moving_too_fast_for_nearby_goal_starts_stopping_without_delay(self):
+        n = self.node; n.control_enabled = True; n.speed.twist.linear.x = 2
+        n.goal_callback(pose(3))
+        status = n.status()
+        self.assertTrue(status["would_request_stop"])
+        self.assertEqual(n.control_limit(status), 2)
+        self.assertEqual(status["goal_stop_requested_limit_mps"], 1)
+
+    def test_inside_arrival_boundary_still_holds_zero_target_from_standstill(self):
+        n = self.node; n.control_enabled = True; n.speed.twist.linear.x = 0
+        for distance in [0, 0.5, 1.0]:
+            n.goal_callback(pose(distance))
+            status = n.status(); n.control_limit(status)
+            status = n.status()
+            self.assertEqual(n.control_limit(status), 0)
+            self.assertTrue(status["goal_stop_latched"])
+
+    def test_new_nearby_goal_releases_old_stop_and_does_not_recreate_zero_cap(self):
+        n = self.node; n.control_enabled = True; n.speed.twist.linear.x = 0
+        n.goal_callback(pose(0)); n.control_limit(n.status())
+        n.goal_callback(pose(3))
+        self.assertEqual(n.control_limit(n.status()), -1)
+        status = n.status()
+        self.assertIsNone(n.control_limit(status))
+        self.assertFalse(status["goal_stop_latched"])
+
+    def test_approach_does_not_publish_any_speed_limit_or_cancel_faults(self):
+        n = self.node; n.control_enabled = True; n.speed.twist.linear.x = 0
+        n.goal_callback(pose(3))
+        limits, statuses = [], []
+        n.shutdown = Obj(is_set=lambda: bool(statuses), wait=lambda duration: None)
+        n.rospy.is_shutdown = lambda: False
+        n.Float64 = n.String = Obj
+        n.limit_pub = Obj(publish=lambda message: limits.append(message.data))
+        n.pub = Obj(publish=lambda message: statuses.append(json.loads(message.data)))
+        n.rate = 10; n.run()
+        self.assertEqual(limits, [])
+        self.assertEqual(statuses[0]["control_phase"], "APPROACHING_NORMAL_CONTROL")
+
+    def test_after_stopping_started_cap_cannot_increase_with_distance_or_speed(self):
+        n = self.node; n.control_enabled = True; n.speed.twist.linear.x = 1
+        n.goal_callback(pose(3)); first = n.control_limit(n.status())
+        monitor.time.time = lambda: 100.2
+        n.goal = pose(2)
+        second = n.control_limit(n.status())
+        n.goal = pose(100); n.speed.twist.linear.x = 0
+        monitor.time.time = lambda: 100.4
+        status = n.status(); third = n.control_limit(status)
+        self.assertLessEqual(second, first); self.assertLessEqual(third, second)
+        self.assertEqual(status["control_phase"], "STOPPING_CONTROL")
+
     def test_invalid_goal_does_not_release(self):
         self.start_stop()
         self.node.goal_callback(pose(float("nan")))
@@ -289,6 +389,101 @@ class InputTests(unittest.TestCase):
         self.assertEqual(statuses[0]["reason"], "NEW_GOAL_RELEASED")
 
 
+class RouteEndpointTests(unittest.TestCase):
+    setUp = InputTests.setUp
+    tearDown = InputTests.tearDown
+    @staticmethod
+    def route(points, gid=1):
+        waypoints = []
+        for x, y in points:
+            point = pose(x)
+            point.pose.position.y = y
+            point.header.frame_id = ""
+            waypoints.append(Obj(pose=point, gid=gid))
+        return Obj(lanes=[Obj(header=Obj(frame_id=""), waypoints=waypoints)])
+
+    def test_passing_two_metres_beside_goal_requests_zero_at_route_end(self):
+        n = self.node
+        n.goal_callback(pose(0))
+        n.route_callback(self.route([(-10, 0), (-5, 0), (0, 0)]))
+        n.pose = pose(0); n.pose.pose.position.y = 2
+        status = n.status()
+        self.assertTrue(status["route_matched"])
+        self.assertEqual(status["distance_to_goal_m"], 2)
+        self.assertEqual(status["route_distance_remaining_m"], 0)
+        self.assertEqual(status["suggested_speed_limit_mps"], 0)
+        self.assertEqual(status["progress_state"], "STOPPING")
+        n.pose = pose(1); n.pose.pose.position.y = 2
+        self.assertEqual(n.status()["suggested_speed_limit_mps"], 0)
+
+    def test_route_end_can_differ_from_clicked_goal(self):
+        n = self.node; n.goal_callback(pose(0))
+        n.route_callback(self.route([(-10, 2), (-5, 2), (0, 2)]))
+        n.pose = pose(0); n.pose.pose.position.y = 2
+        self.assertEqual(n.status()["suggested_speed_limit_mps"], 0)
+
+    def test_unrelated_or_previous_goal_route_cannot_replace_new_goal(self):
+        n = self.node; n.goal_callback(pose(0))
+        route = self.route([(-5, 0), (0, 0)])
+        n.route_callback(route)
+        n.goal_callback(pose(1))
+        n.route_callback(route)
+        self.assertIsNone(n.route)
+        n.route_callback(self.route([(-5, 0), (0, 0)], gid=2))
+        self.assertIsNotNone(n.route)
+        n.goal_callback(pose(100))
+        n.route_callback(route)
+        self.assertIsNone(n.route)
+
+    def test_route_length_not_shortcut_distance_is_used_on_curves(self):
+        remaining, lateral = monitor.route_distance([(0, 0), (0, 10), (10, 10)], (0, 1))
+        self.assertEqual(remaining, 19)
+        self.assertEqual(lateral, 0)
+
+    def test_crossing_prefers_earlier_segment_over_endpoint(self):
+        remaining, _ = monitor.route_distance([(0, 0), (10, 0), (10, 10), (0, 0)], (0, 0))
+        self.assertGreater(remaining, 30)
+
+    def test_completed_loop_does_not_jump_back_to_its_start(self):
+        remaining, lateral = monitor.route_distance([(0, 0), (10, 0), (10, 10), (0, 0)], (0, 0), previous_remaining=1)
+        self.assertEqual(remaining, 0)
+        self.assertAlmostEqual(lateral, 0)
+
+    def test_same_route_republication_keeps_endpoint_progress(self):
+        n = self.node; n.goal_callback(pose(0))
+        points = [(0, 0), (10, 0), (10, 10), (0, 0)]
+        n.route_callback(self.route(points))
+        n.route_remaining = 1
+        n.route_callback(self.route(points, gid=2))
+        self.assertEqual(n.route_remaining, 1)
+
+    def test_position_behind_saved_progress_does_not_crash(self):
+        remaining, lateral = monitor.route_distance([(0, 0), (10, 0)], (0, 0), previous_remaining=0)
+        self.assertEqual(remaining, 10)
+        self.assertEqual(lateral, 0)
+
+    def test_far_off_route_is_reported_without_using_endpoint_projection(self):
+        n = self.node; n.goal_callback(pose(0))
+        n.route_callback(self.route([(-10, 0), (0, 0)]))
+        n.pose = pose(0); n.pose.pose.position.y = 20
+        status = n.status()
+        self.assertFalse(status["route_matched"])
+        self.assertEqual("OUTSIDE_ROUTE_CORRIDOR", status["route_warning"])
+        self.assertFalse(status["would_request_stop"])
+
+    def test_no_goal_no_usable_route_and_recovery_never_reuse_endpoint(self):
+        n = self.node; n.goal = None
+        n.route_callback(self.route([(-10, 0), (0, 0)]))
+        self.assertIsNone(n.route)
+        n.goal_callback(pose(0)); n.route_callback(self.route([(0, 0), (0, 0)]))
+        self.assertIsNone(n.route)
+
+    def test_passing_beyond_corridor_length_is_still_a_passed_endpoint(self):
+        remaining, lateral = monitor.route_distance([(-10, 0), (0, 0)], (10, 2))
+        self.assertEqual(remaining, 0)
+        self.assertEqual(lateral, 2)
+
+
 class SpeedProfileTests(unittest.TestCase):
     def test_explicit_reset_allows_next_goal_to_have_its_own_cap(self):
         p = monitor.GoalSpeedProfile(0.5)
@@ -359,9 +554,11 @@ class LaunchModeTests(unittest.TestCase):
         std = types.ModuleType("std_msgs")
         std.msg = types.ModuleType("std_msgs.msg")
         std.msg.String = std.msg.Float64 = Obj
+        autoware = types.ModuleType("autoware_msgs.msg")
+        autoware.LaneArray = Obj
         replacements = {"rospy": rospy, "tf": tf, "geometry_msgs": geometry,
                         "geometry_msgs.msg": geometry.msg, "std_msgs": std,
-                        "std_msgs.msg": std.msg}
+                        "std_msgs.msg": std.msg, "autoware_msgs.msg": autoware}
         saved = {key: sys.modules.get(key) for key in replacements}
         thread = monitor.threading.Thread
         try:
@@ -394,6 +591,23 @@ class LaunchModeTests(unittest.TestCase):
 
 
 class FreshnessSourceTests(unittest.TestCase):
+    def test_normal_state_changes_publish_state_without_altering_fault_handling(self):
+        text = self.read("ros2can/ros_canlib/src/vehicle/src/VehicleController.cpp")
+        switch = self.block(text, "void VehicleController::switchState(")
+        self.assertIn("if(state_ != VCState::FAULT)", switch)
+        self.assertIn("else if (previous != state)", switch)
+        self.assertIn("publishVehicleFaultStatus", self.block(switch, "else if (previous != state)"))
+        self.assertIn("UNKNOWN_CAR_DISENGAGEMENT", switch)
+
+    def test_goal_stop_uses_bounded_separate_controller_and_leaves_normal_pid_in_place(self):
+        text = self.read("adeye-core/AD-EYE/ROS_Packages/src/AD-EYE/src/vehicle_controller.cpp")
+        tick = self.block(text, "void updatePID()")
+        goal = self.block(tick, "if (goal_stop_enabled_ && has_goal_speed_limit_)")
+        self.assertIn("goal_stop_acceleration_.update", goal)
+        self.assertIn("ros::WallTime::now()", goal)
+        self.assertIn("return;", goal)
+        self.assertIn("accelPIDController.tick()", tick)
+        self.assertNotIn("accelPIDController.tick()", goal)
     """Check that C++ warning code stays information-only without running ROS or CAN."""
 
     def read(self, filename):
@@ -537,7 +751,7 @@ class FreshnessSourceTests(unittest.TestCase):
                                  for p in nodes[name].findall("param")))
         for filename in ["manager_real_world_steering_faults.launch", "manager_real_world_acceleration_faults.launch",
                          "manager_real_world_steering_acceleration_faults.launch"]:
-            launch = ET.parse(os.path.join(package, "launch", filename)).getroot()
+            launch = ET.parse(os.path.join(package, "launch", "fault_injection", filename)).getroot()
             self.assertTrue(any(a.get("name") == "enable_goal_stop" and a.get("default") == "false"
                                 for a in launch.findall("arg")))
             self.assertTrue(any(a.get("name") == "enable_goal_stop" and a.get("value") == "$(arg enable_goal_stop)"

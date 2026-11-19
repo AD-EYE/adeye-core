@@ -5,11 +5,16 @@
     <arg name="pose_topic" default="/current_pose"/>
     <arg name="speed_topic" default="/current_velocity"/>
     <arg name="ad_status_topic" default="/adeye/vehicle_fault_status"/>
+    <arg name="route_topic" default="/lane_waypoints_array"/>
+    <arg name="route_frame" default="map"/>
+    <arg name="route_goal_match_m" default="10.0"/>
+    <arg name="route_corridor_m" default="3.0"/>
     <arg name="reference_frame" default="map"/>
     <arg name="replay_mode" default="false"/>
     <arg name="goal_tolerance_m" default="1.0"/>
     <arg name="approach_distance_m" default="5.0"/>
     <arg name="suggested_deceleration_mps2" default="0.5"/>
+    <arg name="command_jerk_mps3" default="0.5"/>
     <arg name="reaction_time_s" default="0.5"/>
     <arg name="stopped_speed_mps" default="0.1"/>
     <arg name="stopped_duration_s" default="1.0"/>
@@ -23,11 +28,16 @@
         <param name="pose_topic" value="$(arg pose_topic)"/>
         <param name="speed_topic" value="$(arg speed_topic)"/>
         <param name="ad_status_topic" value="$(arg ad_status_topic)"/>
+        <param name="route_topic" value="$(arg route_topic)"/>
+        <param name="route_frame" value="$(arg route_frame)"/>
+        <param name="route_goal_match_m" value="$(arg route_goal_match_m)"/>
+        <param name="route_corridor_m" value="$(arg route_corridor_m)"/>
         <param name="reference_frame" value="$(arg reference_frame)"/>
         <param name="replay_mode" value="$(arg replay_mode)"/>
         <param name="goal_tolerance_m" value="$(arg goal_tolerance_m)"/>
         <param name="approach_distance_m" value="$(arg approach_distance_m)"/>
         <param name="suggested_deceleration_mps2" value="$(arg suggested_deceleration_mps2)"/>
+        <param name="command_jerk_mps3" value="$(arg command_jerk_mps3)"/>
         <param name="reaction_time_s" value="$(arg reaction_time_s)"/>
         <param name="stopped_speed_mps" value="$(arg stopped_speed_mps)"/>
         <param name="stopped_duration_s" value="$(arg stopped_duration_s)"/>

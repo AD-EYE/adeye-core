@@ -16,17 +16,50 @@ def finite(value):
     return not math.isnan(value) and not math.isinf(value)
 
 
+def route_distance(points, position, previous_remaining=None):
+    """Project onto the full route, including its endpoint after it is passed."""
+    lengths = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(points, points[1:])]
+    total, travelled, best = sum(lengths), 0.0, None
+    if not finite(total): raise ValueError("Invalid route length")
+    for index, (a, b, length) in enumerate(zip(points, points[1:], lengths)):
+        if length <= 1e-6: continue
+        projection = ((position[0] - a[0]) * (b[0] - a[0]) +
+                      (position[1] - a[1]) * (b[1] - a[1])) / (length * length)
+        fraction = max(0.0, min(1.0, projection))
+        x, y = a[0] + fraction * (b[0] - a[0]), a[1] + fraction * (b[1] - a[1])
+        lateral = math.hypot(position[0] - x, position[1] - y)
+        cross_track = lateral
+        if index == len(lengths) - 1 and projection > 1.0:
+            # After the endpoint, forward travel is not a sideways departure
+            # from the route. Keep the remaining distance at zero.
+            cross_track = abs((position[0] - a[0]) * (b[1] - a[1]) -
+                              (position[1] - a[1]) * (b[0] - a[0])) / length
+        candidate = (lateral, travelled + fraction * length, cross_track)
+        travelled += length
+        if previous_remaining is not None and candidate[1] < total - previous_remaining - 2.0:
+            continue
+        # At a crossing, prefer the earlier route segment rather than jumping
+        # straight to a later endpoint with the same position.
+        if best is None or candidate[0] < best[0] - 1e-6: best = candidate
+    if best is None and previous_remaining is not None:
+        # A changed position may be behind the saved route progress. Keep
+        # displaying a usable distance; this must not crash the monitor.
+        return route_distance(points, position)
+    if best is None or not finite(best[2]): raise ValueError("Route has no usable projection")
+    return max(0.0, total - best[1]), best[2]
+
+
 class GoalProgress(object):
     """Calculate goal progress without reading ROS or sending car commands."""
 
     def __init__(self, tolerance=1.0, approach_distance=5.0,
                  deceleration=0.5, reaction_time=0.5,
-                 stopped_speed=0.1, stopped_duration=1.0):
+                 stopped_speed=0.1, stopped_duration=1.0, command_jerk=0.5):
         values = [tolerance, approach_distance, deceleration, reaction_time,
-                  stopped_speed, stopped_duration]
+                  stopped_speed, stopped_duration, command_jerk]
         if (not all(finite(v) for v in values) or tolerance <= 0 or
                 approach_distance < tolerance or deceleration <= 0 or
-                reaction_time < 0 or stopped_speed < 0 or stopped_duration <= 0):
+                reaction_time < 0 or stopped_speed < 0 or stopped_duration <= 0 or command_jerk <= 0):
             raise ValueError("Invalid goal monitor settings")
         self.tolerance = tolerance
         self.approach_distance = approach_distance
@@ -34,11 +67,15 @@ class GoalProgress(object):
         self.reaction_time = reaction_time
         self.stopped_speed = stopped_speed
         self.stopped_duration = stopped_duration
+        # Allow room for the acceleration request to build gradually as well
+        # as for the configured reaction margin. This is not a car model.
+        self.slowing_margin = reaction_time + deceleration / (2.0 * command_jerk)
         self.reset()
 
     def reset(self):
         self.state = "DRIVING"
         self.stopped_since = None
+        self.stop_requested = False
 
     def unavailable(self):
         # Missing readings do not prove that the car stayed stopped during that time.
@@ -49,14 +86,14 @@ class GoalProgress(object):
             raise ValueError("Invalid goal observation")
         speed = abs(speed)
         approach = max(self.approach_distance,
-                       self.tolerance + speed * self.reaction_time +
+                       self.tolerance + speed * self.slowing_margin +
                        speed * speed / (2.0 * self.deceleration))
         # Small position changes must not restart driving after a stop is indicated.
         if distance <= self.tolerance:
             if self.state != "STOPPED":
                 self.state = "STOPPING"
-        elif distance <= approach and self.state == "DRIVING":
-            self.state = "APPROACHING"
+        elif self.state in ("DRIVING", "APPROACHING") and not self.stop_requested:
+            self.state = "APPROACHING" if distance <= approach else "DRIVING"
         if distance <= self.tolerance and speed <= self.stopped_speed:
             if self.stopped_since is None:
                 self.stopped_since = now
@@ -66,15 +103,20 @@ class GoalProgress(object):
             self.stopped_since = None
             if self.state == "STOPPED":
                 self.state = "STOPPING"
-        stopping = self.state in ("APPROACHING", "STOPPING", "STOPPED")
         speed_limit = None
         if self.state in ("STOPPING", "STOPPED"):
             speed_limit = 0.0
+            self.stop_requested = True
         elif self.state == "APPROACHING":
-            speed_limit = math.sqrt(2.0 * self.deceleration *
-                                    max(0.0, distance - self.tolerance))
+            margin = self.deceleration * self.slowing_margin
+            speed_limit = max(0.0, math.sqrt(margin * margin + 2.0 * self.deceleration *
+                                           max(0.0, distance - self.tolerance)) - margin)
+            # Being nearby is information only. Let normal control accelerate
+            # from standstill until the distance-based allowance is reached.
+            if speed > 0.0 and speed >= speed_limit:
+                self.stop_requested = True
         return {"progress_state": self.state,
-                "would_request_stop": stopping,
+                "would_request_stop": self.stop_requested,
                 "suggested_speed_limit_mps": speed_limit,
                 "approach_distance_m": approach}
 
@@ -120,6 +162,7 @@ class PhysicalGoalStopMonitor(object):
         import rospy
         import tf
         from geometry_msgs.msg import PoseStamped, TwistStamped
+        from autoware_msgs.msg import LaneArray
         from std_msgs.msg import String
         self.rospy, self.tf, self.String = rospy, tf, String
         self.lock = threading.RLock()
@@ -139,8 +182,19 @@ class PhysicalGoalStopMonitor(object):
             float(rospy.get_param("~suggested_deceleration_mps2", 0.5)),
             float(rospy.get_param("~reaction_time_s", 0.5)),
             float(rospy.get_param("~stopped_speed_mps", 0.1)),
-            float(rospy.get_param("~stopped_duration_s", 1.0)))
+            float(rospy.get_param("~stopped_duration_s", 1.0)),
+            float(rospy.get_param("~command_jerk_mps3", 0.5)))
         self.speed_profile = GoalSpeedProfile(self.progress.deceleration)
+        self.route = None
+        self.route_remaining = None
+        self.route_signature = None
+        self.previous_route_signature = None
+        self.route_error = None
+        self.route_frame = rospy.get_param("~route_frame", "map").lstrip("/")
+        self.route_goal_match = float(rospy.get_param("~route_goal_match_m", 10.0))
+        self.route_corridor = float(rospy.get_param("~route_corridor_m", 3.0))
+        if not self.route_frame or not finite(self.route_goal_match) or self.route_goal_match <= 0 or not finite(self.route_corridor) or self.route_corridor <= 0:
+            raise ValueError("Invalid route endpoint settings")
         self.goal = self.pose = self.speed = self.ad = None
         self.pose_received = self.speed_received = self.ad_received = None
         self.goal_id = 0
@@ -163,7 +217,9 @@ class PhysicalGoalStopMonitor(object):
             rospy.Subscriber(rospy.get_param("~speed_topic", "/current_velocity"),
                              TwistStamped, self.speed_callback, queue_size=1),
             rospy.Subscriber(rospy.get_param("~ad_status_topic", "/adeye/vehicle_fault_status"),
-                             String, self.ad_callback, queue_size=1)]
+                             String, self.ad_callback, queue_size=1),
+            rospy.Subscriber(rospy.get_param("~route_topic", "/lane_waypoints_array"),
+                             LaneArray, self.route_callback, queue_size=1)]
         if rospy.get_param("/adeye/enable_manual_recovery", False):
             self.recovery_token = rospy.get_param("/adeye/vehicle_recovery_token", "")
             self.recovery_hold = bool(self.recovery_token)
@@ -193,9 +249,47 @@ class PhysicalGoalStopMonitor(object):
                 return
             self.goal_error = None
             self.goal = copy.deepcopy(message)
+            self.previous_route_signature = getattr(self, "route_signature", None)
+            self.route = None
+            self.route_remaining = None
+            self.route_error = None
             self.goal_id += 1
             self.progress.reset()
             self.new_goal_pending = True
+
+    def route_callback(self, message):
+        with self.lock:
+            if self.goal is None or getattr(self, "recovery_hold", False): return
+            candidates = []
+            try:
+                goal = self.transformed(self.goal)
+                for lane in message.lanes:
+                    points = []
+                    for waypoint in lane.waypoints:
+                        pose = copy.deepcopy(waypoint.pose)
+                        # This Autoware version leaves route headers empty;
+                        # its global-planner marker coordinates are in map.
+                        if not pose.header.frame_id:
+                            pose.header.frame_id = lane.header.frame_id or self.route_frame
+                        point = self.transformed(pose)
+                        if not all(finite(v) for v in [point.x, point.y]): raise ValueError("Invalid route coordinates")
+                        if not points or math.hypot(point.x - points[-1][0], point.y - points[-1][1]) > 1e-6:
+                            points.append((point.x, point.y))
+                    if len(points) < 2: continue
+                    route_distance(points, points[0])
+                    signature = (tuple(points), tuple(getattr(w, "gid", 0) for w in lane.waypoints))
+                    if signature == getattr(self, "previous_route_signature", None): continue
+                    distance = math.hypot(points[-1][0] - goal.x, points[-1][1] - goal.y)
+                    if distance <= self.route_goal_match: candidates.append((distance, points, signature))
+                if not candidates:
+                    self.route_error = "NO_ROUTE_MATCHING_CURRENT_GOAL"
+                    return
+                candidates.sort(key=lambda candidate: candidate[0])
+                if candidates[0][1] != self.route: self.route_remaining = None
+                self.route, self.route_signature = candidates[0][1:]
+                self.route_error = None
+            except (ValueError, AttributeError, self.tf.LookupException, self.tf.ConnectivityException, self.tf.ExtrapolationException):
+                self.route_error = "ROUTE_UNAVAILABLE_OR_INVALID"
 
     def recovery_callback(self, message):
         action, separator, token = message.data.partition(":")
@@ -206,6 +300,9 @@ class PhysicalGoalStopMonitor(object):
                 self.recovery_hold = True
                 self.recovery_token = token
                 self.goal = None
+                self.route = None
+                self.route_remaining = None
+                self.route_signature = self.previous_route_signature = None
                 self.goal_error = None
                 self.new_goal_pending = False
                 self.progress.reset()
@@ -283,7 +380,10 @@ class PhysicalGoalStopMonitor(object):
                   "goal": None, "ad_state": self.ad.get("state") if self.ad else None,
                   "ad_status_age_s": now - self.ad["wall_time_s"] if self.ad else None,
                   "wall_time_s": now, "distance_method": "straight_line_2d",
-                  "limitations": "No route acceptance check; AD status is event-based; speed timestamp does not verify CAN freshness"}
+                  "route_matched": False, "route_distance_remaining_m": None,
+                  "route_cross_track_m": None, "distance_for_stop_m": None,
+                  "route_warning": getattr(self, "route_error", None) or "WAITING_FOR_MATCHING_ROUTE",
+                  "limitations": "Route endpoint matching is geometric, not a planner completion acknowledgement. Physical deceleration and CAN freshness are not verified."}
         issues = []
         warnings = []
         if self.replay:
@@ -315,18 +415,35 @@ class PhysicalGoalStopMonitor(object):
                 goal, pose = self.transformed(self.goal), self.transformed(self.pose)
                 result["goal"] = {"x": goal.x, "y": goal.y, "z": goal.z}
                 result["distance_to_goal_m"] = math.hypot(goal.x - pose.x, goal.y - pose.y)
+                result["distance_for_stop_m"] = result["distance_to_goal_m"]
+                if getattr(self, "route", None):
+                    remaining, lateral = route_distance(self.route, (pose.x, pose.y), getattr(self, "route_remaining", None))
+                    result["route_distance_remaining_m"], result["route_cross_track_m"] = remaining, lateral
+                    if lateral <= self.route_corridor:
+                        result["route_matched"] = True
+                        previous = getattr(self, "route_remaining", None)
+                        self.route_remaining = remaining if previous is None else min(previous, remaining)
+                        result["route_warning"] = ""
+                        result["distance_for_stop_m"] = remaining
+                        result["distance_method"] = "matched_route_remaining"
+                    else:
+                        result["route_warning"] = "OUTSIDE_ROUTE_CORRIDOR"
                 if not finite(result["distance_to_goal_m"]):
                     issues.append("INVALID_DISTANCE")
                     result["distance_to_goal_m"] = None
+                    result["distance_for_stop_m"] = None
             except (self.tf.LookupException, self.tf.ConnectivityException,
                     self.tf.ExtrapolationException):
                 issues.append("TF_UNAVAILABLE")
+            except ValueError:
+                issues.append("INVALID_GOAL_OR_ROUTE_DISTANCE")
+                result["distance_to_goal_m"] = result["distance_for_stop_m"] = None
         if issues:
             self.progress.unavailable()
             result["state"] = "WAITING_FOR_GOAL" if self.goal is None else "INPUT_UNAVAILABLE"
             result["reason"] = issues[0]
         else:
-            result.update(self.progress.update(result["distance_to_goal_m"],
+            result.update(self.progress.update(result["distance_for_stop_m"],
                                                result["speed_mps"], now))
             result["state"] = self.progress.state
             result["reason"] = "MONITOR_ONLY_" + self.progress.state
@@ -350,12 +467,17 @@ class PhysicalGoalStopMonitor(object):
         status["goal_stop_speed_limit_mps"] = limit
         status["goal_stop_requested_limit_mps"] = self.speed_profile.target
         status["goal_stop_latched"] = limit is not None
+        status["control_phase"] = (
+            "MONITOR_ONLY" if not self.control_enabled else
+            "STOPPING_CONTROL" if limit is not None else
+            "APPROACHING_NORMAL_CONTROL" if status["state"] == "APPROACHING" else
+            "NORMAL_CONTROL")
         status["new_goal_release_implemented"] = True
         status["new_goal_pending"] = self.new_goal_pending
         status["released_for_new_goal"] = release
         if release:
             status["reason"] = "NEW_GOAL_RELEASED"
-        status["goal_acceptance"] = "valid RViz goal and available inputs; not planner route acceptance"
+        status["goal_acceptance"] = "Current-goal matched global route when available; otherwise RViz-point distance. No planner completion acknowledgement."
         status["brake_hold_requested"] = False
         # -1 removes the speed limit on this topic. Other negative values are not allowed.
         # First send the request to remove the old limit. Check the new goal's limit on the next update.

@@ -48,7 +48,7 @@ def launched_nodes(settings):
                 name = "/" + item.get("name")
                 if name in nodes: raise AssertionError("Duplicate node " + name)
                 nodes[name] = {child.get("name"): expand(child.get("value"), args) for child in item.findall("param")}
-    visit("manager_real_world_configured.launch", {ARGUMENTS[key]: value for key, value in settings.items()})
+    visit("fault_injection/manager_real_world_configured.launch", {ARGUMENTS[key]: value for key, value in settings.items()})
     return nodes
 
 

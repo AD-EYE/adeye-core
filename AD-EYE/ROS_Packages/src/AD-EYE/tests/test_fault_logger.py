@@ -58,6 +58,39 @@ class FaultLoggerTests(unittest.TestCase):
         self.assertEqual([topic for topic, _ in self.published], ["/adeye/fault_log", "/fault_log"])
         self.assertEqual(self.warnings, [])
 
+    def test_repeated_limits_are_not_published_again(self):
+        for _ in range(20):
+            self.node.physicalFaultStatusCallback(self.status())
+        self.assertEqual(len(self.published), 2)
+
+    def test_active_countdowns_do_not_fill_event_log(self):
+        for value in range(20):
+            self.node.physicalFaultStatusCallback(Message(json.dumps({
+                "source": "steering", "fault": "offset", "event": "active",
+                "remaining_s": value})))
+        self.assertEqual(self.published, [])
+
+    def test_fault_events_are_kept_even_when_repeated(self):
+        for event in ("accepted", "reset", "accepted", "timeout", "recovery", "rejected"):
+            self.node.physicalFaultStatusCallback(Message(json.dumps({
+                "source": "steering", "fault": "offset", "event": event})))
+        self.assertEqual(len(self.published), 12)
+
+    def test_changing_samples_and_elapsed_time_are_quiet_by_default(self):
+        with mock.patch.object(self.module.time, "time", return_value=0):
+            self.node.logFault("OFFSET", 1)
+        with mock.patch.object(self.module.time, "time", return_value=100):
+            self.node.logFault("OFFSET", 2)
+            self.node.logFault("OFFSET", 2)
+        self.assertEqual(len(self.published), 2)
+
+    def test_verbose_samples_can_be_enabled(self):
+        self.node.fault_log_verbose = True
+        self.node.fault_log_value_change_min_interval_s = 0
+        self.node.logFault("OFFSET", 1)
+        self.node.logFault("OFFSET", 2)
+        self.assertEqual(len(self.published), 4)
+
     def test_invalid_json_and_non_object_are_reported_without_crashing(self):
         for value in ["not json", "[]", "null", "123"]:
             self.node.physicalFaultStatusCallback(Message(value))

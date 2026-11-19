@@ -419,6 +419,7 @@ catkin_install_python(PROGRAMS
   src/vehicle_recovery_monitor.py
   src/manual_vehicle_recovery.py
   src/record_physical_commands.py
+  src/make_synthetic_steering_bag.py
   src/fault_injections/fault_test.py
   src/fault_injections/fault_test_all.py
   src/fault_injections/steering_saturation_experiment.py
@@ -431,3 +432,7 @@ install(FILES src/test_feature_registry.py DESTINATION ${CATKIN_PACKAGE_BIN_DEST
 install(FILES src/fault_availability.py src/fault_availability_coordinator.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 install(FILES src/startup_configuration.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 install(FILES src/configuration_diagnostics.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+
+if(CATKIN_ENABLE_TESTING)
+  catkin_add_gtest(test_goal_stop_acceleration tests/test_goal_stop_acceleration.cpp)
+endif()

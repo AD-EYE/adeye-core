@@ -242,7 +242,7 @@ class ManagerFeaturesHandler:
 
         self.features["Experiment_specific_recording"].path = (
             "/home/adeye/AD-EYE_Core/AD-EYE/ROS_Packages/src/AD-EYE"
-            "/launch/ExperimentFaults.launch"
+            "/launch/fault_injection/ExperimentFaults.launch"
         )
         self.features["Recording"].path = ""
 

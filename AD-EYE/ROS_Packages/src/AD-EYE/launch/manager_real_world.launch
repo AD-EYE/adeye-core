@@ -70,6 +70,9 @@
         <arg name="enable_goal_stop_priority" value="$(eval arg('enable_goal_stop') and not arg('use_recorded_acceleration') and not arg('use_recorded_steering'))"/>
     </include>
     <arg name="goal_stop_deceleration_mps2" default="0.5"/>
+    <arg name="goal_stop_speed_gain" default="1.0"/>
+    <arg name="goal_stop_jerk_mps3" default="0.5"/>
+    <arg name="goal_stop_stopped_speed_mps" default="0.1"/>
     <arg name="goal_stop_tolerance_m" default="1.0"/>
     <arg name="goal_stop_approach_distance_m" default="5.0"/>
     <arg name="goal_stop_reaction_time_s" default="0.5"/>
@@ -78,6 +81,8 @@
         <arg name="replay_mode" value="$(eval arg('use_recorded_acceleration') or arg('use_recorded_steering'))"/>
         <arg name="enable_speed_control" value="$(arg enable_goal_stop)"/>
         <arg name="suggested_deceleration_mps2" value="$(arg goal_stop_deceleration_mps2)"/>
+        <arg name="command_jerk_mps3" value="$(arg goal_stop_jerk_mps3)"/>
+        <arg name="stopped_speed_mps" value="$(arg goal_stop_stopped_speed_mps)"/>
         <arg name="goal_tolerance_m" value="$(arg goal_stop_tolerance_m)"/>
         <arg name="approach_distance_m" value="$(arg goal_stop_approach_distance_m)"/>
         <arg name="reaction_time_s" value="$(arg goal_stop_reaction_time_s)"/>
@@ -243,6 +248,10 @@
         <param name="topic_steering_request" value="/old_steering_requested_phy"/>
         <param name="enable_internal_acceleration_faults" value="false"/>
         <param name="enable_goal_stop" value="$(eval arg('enable_goal_stop') and not arg('use_recorded_acceleration') and not arg('use_recorded_steering'))"/>
+        <param name="goal_stop_deceleration_mps2" value="$(arg goal_stop_deceleration_mps2)"/>
+        <param name="goal_stop_speed_gain" value="$(arg goal_stop_speed_gain)"/>
+        <param name="goal_stop_jerk_mps3" value="$(arg goal_stop_jerk_mps3)"/>
+        <param name="goal_stop_stopped_speed_mps" value="$(arg goal_stop_stopped_speed_mps)"/>
         <!-- Start with small fault limits for physical-car tests. -->
         <param name="fault_timeout_s" value="5.0" />
         <param name="max_fault_timeout_s" value="300.0" />

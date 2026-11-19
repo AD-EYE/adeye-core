@@ -129,7 +129,7 @@ class StartupConfigurationTests(unittest.TestCase):
             validate(settings)
 
     def test_configured_launch_defaults_and_forwarding_match_schema(self):
-        root = ET.parse(os.path.join(PACKAGE, "launch", "manager_real_world_configured.launch")).getroot()
+        root = ET.parse(os.path.join(PACKAGE, "launch", "fault_injection", "manager_real_world_configured.launch")).getroot()
         args = {item.get("name"): item.get("default") for item in root.findall("arg")}
         forwarded = {item.get("name"): item.get("value") for item in root.findall("include/arg")}
         for key, argument in ARGUMENTS.items():

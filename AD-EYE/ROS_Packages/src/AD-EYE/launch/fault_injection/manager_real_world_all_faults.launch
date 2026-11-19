@@ -9,7 +9,7 @@
   <arg name="lidar_input_topic" default="/os_cloud_node/points" />
 
   <!-- Start one manager, the steering/acceleration proxies, and the GNSS/LiDAR fault node. -->
-  <include file="$(find adeye)/launch/manager_real_world_sensor_faults.launch">
+  <include file="$(find adeye)/launch/fault_injection/manager_real_world_sensor_faults.launch">
     <arg name="enable_manual_recovery" value="$(arg enable_manual_recovery)"/>
     <arg name="enable_test_configuration_monitor" value="$(arg enable_test_configuration_monitor)"/>
     <arg name="test_configuration_profile" value="$(arg test_configuration_profile)"/>
