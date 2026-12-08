@@ -1,0 +1,5 @@
+camera_1:
+  vision_beyond_track:
+    camera_info_src: "/$(arg camera)/camera_info"
+    objects_topic_src: "/$(arg camera)/image_detector/objects"
+    camera_height: "$(arg tf_z)"
