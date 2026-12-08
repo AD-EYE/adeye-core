@@ -1,0 +1,7 @@
+localizer: "$(arg lidar_frame_id)"
+tf_x: $(arg L_tf_x)
+tf_y: $(arg L_tf_y)
+tf_z: $(arg L_tf_z)
+tf_yaw: $(arg L_tf_yaw)
+tf_pitch: $(arg L_tf_pitch)
+tf_roll: $(arg L_tf_roll)
