@@ -1,0 +1,21 @@
+# Global parameters
+use_pex_file: false
+use_ground_truth_dynamic_objects: $(arg use_ground_truth_dynamic_objects)
+
+critical_nodes_level_one: ["/voxel_grid_filter"]
+critical_nodes_level_two: ["/camera_2/vision_ssd_detect"]
+critical_nodes_level_three: ["/camera_1/vision_ssd_detect"]
+critical_nodes_level_four: ["/pure_pursuit", "/twist_filter", "/twist_gate", "/control_signal_forwarder", "/controlSwitch"]
+
+# Private parameters for GridMapCreator (/GridMapCreator/...)
+GridMapCreator:
+  filePoint: "$(arg Vector_Map_Folder)point.csv"
+  fileLane: "$(arg Vector_Map_Folder)lane.csv"
+  fileNode: "$(arg Vector_Map_Folder)node.csv"
+  fileDtlane: "$(arg Vector_Map_Folder)dtlane.csv"
+  filePex: "Simulation.pex"
+
+# Private parameters for ss_trajplanner_node (/ss_trajplanner_node/...)
+ss_trajplanner_node:
+  trajectory_set_filename: "$(find ss_trajplanner)/data/SSMP_trajectories/SSMPset_2018-1-3--11-58-48.csv"
+  costmap_base_topic: "/costmap_base"
