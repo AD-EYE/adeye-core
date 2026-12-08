@@ -2,7 +2,7 @@
 <launch>
 
     <!-- op_common_params settings -->
-    <arg name="pathDensity" default="0.75"/>
+    <arg name="mp_pathDensity" default="0.75"/> <!-- RENAMED: originally 'pathDensity' (prefixed with 'mp_' to avoid collision with my_mission_planning) -->
     <arg name="rollOutDensity" default="0.5"/>
     <arg name="rollOutsNumber" default="6"/>
 
@@ -12,8 +12,7 @@
     <arg name="horizonDistance" default="200"/>
 
     <arg name="minFollowingDistance" default="20.0"/> <!-- should be bigger than Distance to follow -->
-    <arg name="minDistanceToAvoid"
-         default="15.0"/> <!-- should be smaller than minFollowingDistance and larger than maxDistanceToAvoid -->
+    <arg name="minDistanceToAvoid" default="15.0"/> <!-- should be smaller than minFollowingDistance and larger than maxDistanceToAvoid -->
     <arg name="maxDistanceToAvoid" default="5.0"/> <!-- should be smaller than minDistanceToAvoid -->
     <arg name="speedProfileFactor" default="1.2"/>
 
@@ -27,15 +26,13 @@
     <arg name="enableFollowing" default="true"/>
     <arg name="enableTrafficLightBehavior" default="true"/>
     <arg name="enableStopSignBehavior" default="true"/>
-    <arg name="enableLaneChange" default="true"/>
+    <arg name="mp_enableLaneChange" default="true"/> <!-- RENAMED: originally 'enableLaneChange' (prefixed with 'mp_' to avoid collision with my_mission_planning) -->
 
     <arg name="width" default="1.958"/>
-    <param name="car_width" type="double" value="$(arg width)" />
     <arg name="length" default="4.953"/>
-    <param name="car_length" type="double" value="$(arg length)" />
     <arg name="wheelBaseLength" default="2.984"/>
-    <arg name="turningRadius" default="1.0"/> <!-- The original value was 5.2-->
-    <arg name="maxSteerAngle" default="0.8"/> <!-- The original value was 0.45-->
+    <arg name="turningRadius" default="1.0"/>
+    <arg name="maxSteerAngle" default="0.8"/>
 
     <arg name="steeringDelay" default="1.2"/>
     <arg name="minPursuiteDistance" default="3.0"/>
@@ -46,19 +43,25 @@
     <arg name="maxAcceleration" default="3.0"/>
     <arg name="maxDeceleration" default="-3.0"/>
 
-    <arg name="velocitySource"
-         default="1"/> <!-- read velocities from (0- Odometry, 1- autoware current_velocities, 2- car_info) "" -->
+ <!-- read velocities from (0- Odometry, 1- autoware current_velocities, 2- car_info) "" -->
+    <arg name="mp_velocitySource" default="1"/> <!-- RENAMED: originally 'velocitySource' (prefixed with 'mp_' to avoid collision with my_mission_planning) -->
 
-    <!--waypoint_follower pure_pursuit settings-->
+    <!-- waypoint_follower pure_pursuit settings -->
     <arg name="is_linear_interpolation" default="true"/>
     <arg name="publishes_for_steering_robot" default="true"/>
 
+
+
+    <!-- Load parameters from YAML -->
+    <rosparam command="load" file="$(find adeye)/launch/Settings/my_motion_planning.yaml" subst_value="true" />
+
     <!-- Link to Simulink -->
-    <include file="$(find adeye)/launch/Features/control_signal_forwarder.launch"/>
+    <include file="$(find adeye)/launch/Features/control_signal_forwarder.launch" />
+
 
     <!-- op_common_params -->
     <include file="$(find op_local_planner)/launch/op_common_params.launch">
-        <arg name="pathDensity" value="$(arg pathDensity)"/>
+        <arg name="pathDensity" value="$(arg mp_pathDensity)"/>
         <arg name="rollOutDensity" value="$(arg rollOutDensity)"/>
         <arg name="rollOutsNumber" value="$(arg rollOutsNumber)"/>
 
@@ -82,7 +85,7 @@
         <arg name="enableFollowing" value="$(arg enableFollowing)"/>
         <arg name="enableTrafficLightBehavior" value="$(arg enableTrafficLightBehavior)"/>
         <arg name="enableStopSignBehavior" value="$(arg enableStopSignBehavior)"/>
-        <arg name="enableLaneChange" value="$(arg enableLaneChange)"/>
+        <arg name="enableLaneChange" value="$(arg mp_enableLaneChange)"/>
 
         <arg name="width" value="$(arg width)"/>
         <arg name="length" value="$(arg length)"/>
@@ -99,16 +102,14 @@
         <arg name="maxAcceleration" value="$(arg maxAcceleration)"/>
         <arg name="maxDeceleration" value="$(arg maxDeceleration)"/>
 
-        <arg name="velocitySource" value="$(arg velocitySource)"/>
+        <arg name="velocitySource" value="$(arg mp_velocitySource)"/>
     </include>
 
     <!-- op_trajectory_generator -->
-    <include file="$(find op_local_planner)/launch/op_trajectory_generator.launch">
-    </include>
+    <include file="$(find op_local_planner)/launch/op_trajectory_generator.launch" />
 
     <!-- op_motion_predictor -->
-    <include file="$(find op_local_planner)/launch/op_motion_predictor.launch">
-    </include>
+    <include file="$(find op_local_planner)/launch/op_motion_predictor.launch" />
 
     <!-- op_trajectory_evaluator -->
     <include file="$(find op_local_planner)/launch/op_trajectory_evaluator.launch">
@@ -118,26 +119,16 @@
     </include>
 
     <!-- op_behavior_selector -->
-    <include file="$(find op_local_planner)/launch/op_behavior_selector.launch">
-        <param name="evidence_tust_number" value="25"/>
-    </include>
+    <include file="$(find op_local_planner)/launch/op_behavior_selector.launch" />
 
     <!-- pure_pursuit config -->
     <node pkg="rostopic" type="rostopic" name="config_waypoint_follower_rostopic"
           args="pub -l /config/waypoint_follower autoware_config_msgs/ConfigWaypointFollower
         '{ header: auto, param_flag: 0, velocity: 20.0, lookahead_distance: 7.0, lookahead_ratio: 1.6, minimum_lookahead_distance: 4.2, displacement_threshold: 0.0, relative_angle_threshold: 0.0 }' "
     />
-    <!-- <node pkg="rostopic" type="rostopic" name="config_waypoint_follower_rostopic"
-          args="pub -l /config/waypoint_follower autoware_config_msgs/ConfigWaypointFollower
-        '{ header: auto, param_flag: 0, velocity: 20.0, lookahead_distance: 4.0, lookahead_ratio: 1.0, minimum_lookahead_distance: 3.5, displacement_threshold: 0.0, relative_angle_threshold: 0.0 }' "
-    /> -->
-
 
     <!-- rosrun waypoint_follower pure_pursuit -->
-    <node pkg="waypoint_follower" type="pure_pursuit" name="pure_pursuit" output="log" respawn="true">
-        <param name="is_linear_interpolation" value="$(arg is_linear_interpolation)"/>
-        <param name="publishes_for_steering_robot" value="$(arg publishes_for_steering_robot)"/>
-    </node>
+    <node pkg="waypoint_follower" type="pure_pursuit" name="pure_pursuit" output="log" respawn="true" />
 
     <!-- twist_filter -->
     <include file="$(find waypoint_follower)/launch/twist_filter.launch"/>
