@@ -1,0 +1,7 @@
+car_width: $(arg width)
+car_length: $(arg length)
+evidence_tust_number: 25
+
+pure_pursuit:
+  is_linear_interpolation: $(arg is_linear_interpolation)
+  publishes_for_steering_robot: $(arg publishes_for_steering_robot)
