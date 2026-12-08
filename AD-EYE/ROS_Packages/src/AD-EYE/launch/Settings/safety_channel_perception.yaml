@@ -1,0 +1,22 @@
+lidar_euclidean_cluster_detect:
+  points_node: $(arg scp_points_node)
+  remove_ground: $(arg scp_remove_ground)
+  downsample_cloud: $(arg scp_downsample_cloud)
+  leaf_size: $(arg scp_leaf_size)
+  cluster_size_min: $(arg scp_cluster_size_min)
+  cluster_size_max: $(arg scp_cluster_size_max)
+  use_diffnormals: $(arg scp_use_diffnormals)
+  pose_estimation: $(arg scp_pose_estimation)
+  keep_lanes: $(arg scp_keep_lanes)
+  keep_lane_left_distance: $(arg scp_keep_lane_left_distance)
+  keep_lane_right_distance: $(arg scp_keep_lane_right_distance)
+  max_boundingbox_side: $(arg scp_max_boundingbox_side)
+  clip_min_height: $(arg scp_clip_min_height)
+  clip_max_height: $(arg scp_clip_max_height)
+  output_frame: $(arg scp_output_frame)
+  remove_points_upto: $(arg scp_remove_points_upto)
+  clustering_distance: $(arg scp_clustering_distance)
+  cluster_merge_threshold: $(arg scp_cluster_merge_threshold)
+  use_gpu: $(arg scp_use_gpu)
+  use_multiple_thres: false
+  clustering_ranges: [15, 30, 45, 60]
