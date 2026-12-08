@@ -1,0 +1,12 @@
+vision_ssd_detect:
+  use_gpu: $(arg use_gpu)
+  gpu_device_id: $(arg gpu_device_id)
+  score_threshold: $(arg score_threshold)
+  network_definition_file: "$(arg network_definition_file)"
+  pretrained_model_file: "$(arg pretrained_model_file)"
+  image_raw_node: "$(arg image_src)"
+
+ssd_rects:
+  image_src: "/$(arg camera)/$(arg image_src)"
+  image_out: "$(arg image_out)"
+  object_src: "/$(arg camera)/$(arg object_src)"
