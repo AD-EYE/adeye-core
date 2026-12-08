@@ -1,0 +1,7 @@
+x: $(arg x)
+y: $(arg y)
+z: $(arg z)
+qx: $(arg qx)
+qy: $(arg qy)
+qz: $(arg qz)
+qw: $(arg qw)
