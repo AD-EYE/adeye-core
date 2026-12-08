@@ -1,0 +1,11 @@
+range_vision_fusion:
+  detected_objects_range: "/$(arg detected_objects_range)"
+  detected_objects_vision: "/$(arg camera)/$(arg detected_objects_vision)"
+  camera_info_src: "$(arg camera_info_src)"
+  min_car_dimensions: $(arg min_car_dimensions)
+  min_person_dimensions: $(arg min_person_dimensions)
+  sync_topics: $(arg sync_topics)
+  overlap_threshold: $(arg overlap_threshold)
+
+range_fusion_visualization_01:
+  objects_src_topic: "/$(arg detected_objects_fusion)"
