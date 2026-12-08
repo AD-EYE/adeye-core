@@ -1,0 +1,20 @@
+imm_ukf_pda:
+  gating_thres: 9.22
+  gate_probability: 0.99
+  detection_probability: 0.9
+  life_time_thres: 8
+  static_velocity_thres: 0.5
+  static_num_history_thres: 3
+  prevent_explosion_thres: 1000
+  lane_direction_chi_thres: 2.71
+  nearest_lane_distance_thres: 1.0
+  tracking_frame: "/world"
+  lane_frame: "/map"
+  use_sukf: "use_sukf"
+  use_vectormap: false
+
+lidar_detected_objects_visualizer:
+  objects_src_topic: "/detection/lidar_tracker/objects"
+
+detected_objects_visualizer:
+  objects_src_topic: "fusion/objects"
