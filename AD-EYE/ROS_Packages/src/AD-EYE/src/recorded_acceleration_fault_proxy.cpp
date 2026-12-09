@@ -6,6 +6,7 @@
 
 #include <ros/ros.h>
 #include "recovery_gate.h"
+#include "goal_stop_release_ack.h"
 #include "fault_availability.h"
 #include <std_msgs/Bool.h>
 #include <std_msgs/Float64.h>
@@ -86,6 +87,7 @@ public:
             input_topic_, 1, &RecordedAccelerationFaultProxy::inputCallback, this
         );
         if (enable_goal_stop_priority_) {
+            goal_release_ack_.reset(new GoalStopReleaseAck(nh_));
             goal_limit_sub_ = nh_.subscribe<std_msgs::Float64>(
                 "/adeye/goal_stop_speed_limit", 1,
                 &RecordedAccelerationFaultProxy::goalLimitCallback, this);
@@ -113,6 +115,7 @@ public:
             has_latest_input_ = has_last_published_ = false;
             latest_input_ = last_published_value_ = 0.0;
             goal_stop_active_ = has_goal_acceleration_ = false; goal_acceleration_ = 0.0;
+            if (goal_release_ack_) goal_release_ack_->reset();
             if (!cancelled.empty()) publishStatus("reset", cancelled, false, 0.0, "cancelled for manual reset; no old command restored");
         }));
         const ros::WallDuration period(1.0 / publish_rate_hz_);
@@ -853,11 +856,13 @@ private:
         if (message->data == -1.0) {
             goal_stop_active_ = false;
             has_goal_acceleration_ = false;
+            if (goal_release_ack_) goal_release_ack_->observe(message->data);
             // Do not resend a stored stop command or restart a cancelled fault.
             return;
         }
         if (std::isfinite(message->data) && message->data >= 0.0) {
             latchGoalStop();
+            if (goal_release_ack_) goal_release_ack_->observe(message->data);
         }
     }
 
@@ -883,6 +888,7 @@ private:
     }
 
     ros::NodeHandle nh_;
+    std::unique_ptr<GoalStopReleaseAck> goal_release_ack_;
     ros::NodeHandle private_nh_;
     ros::Publisher output_pub_;
     ros::Publisher status_pub_;

@@ -183,6 +183,11 @@ class Feature:
     #
     # A method that creates the FeatureControl object which will be used to start and stop the features
     def createFeatureControl(self):
+        if self.name == "Motion_Planning" and rospy.get_param("~enable_trajectory_proxy", False):
+            self.featureControl = FeatureControl(
+                self.path, self.name, self.start_delay, self.stop_delay,
+                launch_args=["enable_trajectory_proxy:=true"])
+            return
         self.featureControl = FeatureControl(
             self.path, self.name, self.start_delay, self.stop_delay
         )

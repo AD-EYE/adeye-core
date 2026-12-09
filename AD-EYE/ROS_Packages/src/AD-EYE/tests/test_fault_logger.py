@@ -51,6 +51,47 @@ class FaultLoggerTests(unittest.TestCase):
         return Message(json.dumps({"source": "steering", "event": "limits",
                                    "fault": "STEEROFFSET_command", "active": False}))
 
+    def test_trajectory_events_saved_once_and_published_to_fault_log(self):
+        event = Message(json.dumps(dict(schema_version=1, source="trajectory",
+            event_id="boot:1", event="activated", shift_m=1.5, transition_length_m=10)))
+        self.node.trajectoryFaultEventCallback(event)
+        self.node.trajectoryFaultEventCallback(event)
+        with open(self.node.fault_log_path) as source:
+            text = source.read()
+        self.assertIn("TRAJECTORY:activated", text)
+        self.assertIn('"shift_m": 1.5', text)
+        self.assertEqual(len(self.published), 2)
+
+    def test_cyclist_trial_events_are_written_once(self):
+        event = Message(json.dumps(dict(schema_version=1, source="cyclist_control",
+            event_id="cyclist:1", event="activated", session="a" * 32)))
+        self.node.cyclistFaultEventCallback(event)
+        self.node.cyclistFaultEventCallback(event)
+        with open(self.node.fault_log_path) as source:
+            self.assertIn("CYCLIST:activated", source.read())
+        self.assertEqual(len(self.published), 2)
+
+    def test_bad_scenario_snapshot_does_not_hide_a_corrected_event_with_the_same_id(self):
+        event = dict(schema_version=1, source="cyclist_control", event_id="cyclist:1", event="activated",
+                     scenario=dict(kind="jaywalker", crossing_direction="left_to_right"),
+                     response=dict(scenario_limit_mps=float("nan")))
+        self.node.cyclistFaultEventCallback(Message(json.dumps(event)))
+        self.assertEqual(self.published, [])
+        event["response"]["scenario_limit_mps"] = 1.0
+        self.node.cyclistFaultEventCallback(Message(json.dumps(event)))
+        self.assertEqual(len(self.published), 2)
+        self.assertEqual(len(self.warnings), 1)
+        with open(self.node.fault_log_path) as source:
+            text = source.read()
+        self.assertIn('"kind": "jaywalker"', text)
+        self.assertNotIn("NaN", text)
+
+    def test_invalid_trajectory_event_is_not_written(self):
+        for value in ("[]", "bad json", '{"source":"other"}'):
+            self.node.trajectoryFaultEventCallback(Message(value))
+        self.assertEqual(self.published, [])
+        self.assertEqual(len(self.warnings), 3)
+
     def test_valid_status_is_written_and_published_to_both_topics(self):
         self.node.physicalFaultStatusCallback(self.status())
         with open(self.node.fault_log_path) as source:

@@ -1,4 +1,8 @@
 <launch>
+  <arg name="enable_cyclist_preview" default="false"/>
+  <!-- Visual preview only, including when routes come directly from the bag. -->
+  <include file="$(find adeye)/launch/fault_injection/cyclist_preview.launch" if="$(arg enable_cyclist_preview)"/>
+  <arg name="enable_trajectory_proxy" default="false"/>
   <!-- Laptop-only fault tests. No CAN or physical sensor drivers start here.
        Use a separate ROS master, not the master's address used by the car. -->
   <arg name="enable_processing" default="false"/>
@@ -43,6 +47,7 @@
   <param name="/adeye/enable_fault_availability" value="$(arg enable_test_configuration_monitor)"/>
 
   <include file="$(find adeye)/launch/fault_injection/offline_replay_processing.launch">
+    <arg name="enable_trajectory_proxy" value="$(arg enable_trajectory_proxy)"/>
     <arg name="enable_localization" value="$(arg enable_localization)"/>
     <arg name="enable_perception" value="$(arg enable_perception)"/>
     <arg name="enable_planning" value="$(arg enable_planning)"/>

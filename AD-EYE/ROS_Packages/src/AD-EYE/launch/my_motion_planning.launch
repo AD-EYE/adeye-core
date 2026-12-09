@@ -1,5 +1,6 @@
 <!-- -->
 <launch>
+    <arg name="enable_trajectory_proxy" default="false"/>
 
     <!-- op_common_params settings -->
     <arg name="pathDensity" default="0.75"/>
@@ -118,9 +119,14 @@
     </include>
 
     <!-- op_behavior_selector -->
-    <include file="$(find op_local_planner)/launch/op_behavior_selector.launch">
-        <param name="evidence_tust_number" value="25"/>
-    </include>
+    <!-- Remap only the producer. All existing consumers keep /final_waypoints. -->
+    <group>
+        <remap from="/final_waypoints" to="$(eval '/nominal/final_waypoints' if arg('enable_trajectory_proxy') else '/final_waypoints')"/>
+        <include file="$(find op_local_planner)/launch/op_behavior_selector.launch">
+            <param name="evidence_tust_number" value="25"/>
+        </include>
+    </group>
+    <include file="$(find adeye)/launch/fault_injection/trajectory_fault_proxy.launch" if="$(arg enable_trajectory_proxy)"/>
 
     <!-- pure_pursuit config -->
     <node pkg="rostopic" type="rostopic" name="config_waypoint_follower_rostopic"

@@ -178,6 +178,7 @@ class SensorFaultInjectionManager:
             self.recovery_hold = bool(self.recovery_token)
             self.recovery_ack = rospy.Publisher("/adeye/vehicle_recovery_ack", String, queue_size=10, latch=True)
             self.recovery_sub = rospy.Subscriber("/adeye/vehicle_recovery_control", String, self.recovery_callback, queue_size=10)
+            self.recovery_probe = rospy.Subscriber("/adeye/vehicle_recovery_probe", String, self.recovery_callback, queue_size=10)
 
         rospy.loginfo(
             "Sensor fault injector: GNSS %s, LiDAR %s",
@@ -192,7 +193,9 @@ class SensorFaultInjectionManager:
         if not separator or not token or any(c not in "0123456789abcdef" for c in token):
             return
         with self._lock:
-            if action == "PREPARE":
+            if action == "CHECK":
+                phase = "capable"
+            elif action == "PREPARE":
                 self.recovery_hold = True
                 cancelled = self.active_fault
                 self._clear_sensor_faults()

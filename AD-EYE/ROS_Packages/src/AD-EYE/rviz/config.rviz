@@ -37,6 +37,66 @@ Toolbars:
 Visualization Manager:
   Class: ""
   Displays:
+    - Class: rviz/Group
+      Name: Cyclist Preview - no vehicle commands
+      Enabled: true
+      Displays:
+        - Class: rviz/MarkerArray
+          Name: Virtual cyclist
+          Enabled: true
+          Marker Topic: /adeye/cyclist_preview/markers
+          Queue Size: 1
+          Value: true
+        - Class: rviz/Path
+          Name: Frozen reference route
+          Enabled: true
+          Topic: /adeye/cyclist_preview/reference_path
+          Color: 70; 170; 255
+          Alpha: 0.65
+          Buffer Length: 1
+          Line Style: Lines
+          Line Width: 0.05
+          Pose Style: None
+          Value: true
+        - Class: rviz/Path
+          Name: Scripted cyclist path
+          Enabled: true
+          Topic: /adeye/cyclist_preview/predicted_path
+          Color: 255; 200; 25
+          Alpha: 1
+          Buffer Length: 1
+          Line Style: Lines
+          Line Width: 0.08
+          Pose Style: None
+          Value: true
+      Value: true
+    - Class: rviz/Group
+      Name: Trajectory Faults
+      Enabled: true
+      Displays:
+        - Class: rviz/Path
+          Name: Original planner path
+          Enabled: true
+          Topic: /adeye/trajectory_fault/original_path
+          Color: 0; 170; 255
+          Alpha: 1
+          Buffer Length: 1
+          Line Style: Lines
+          Line Width: 0.05
+          Pose Style: None
+          Value: true
+        - Class: rviz/Path
+          Name: Last forwarded path
+          Enabled: true
+          Topic: /adeye/trajectory_fault/output_path
+          Color: 255; 80; 0
+          Alpha: 1
+          Buffer Length: 1
+          Line Style: Lines
+          Line Width: 0.08
+          Pose Style: None
+          Value: true
+      Value: true
     - Alpha: 0.5
       Cell Size: 1
       Class: rviz/Grid

@@ -6,7 +6,7 @@
 #include <std_msgs/String.h>
 #include <geometry_msgs/PoseStamped.h>
 
-// Runs only when the user requests a reset. Does not stop the car because a command is old.
+// Coordinates a user-requested software reset.
 class RecoveryGate {
 public:
     RecoveryGate(ros::NodeHandle& nh, std::function<void()> clear, bool new_goal = false)
@@ -16,6 +16,7 @@ public:
         held_ = !token_.empty();
         ack_ = nh.advertise<std_msgs::String>("/adeye/vehicle_recovery_ack", 10, true);
         sub_ = nh.subscribe("/adeye/vehicle_recovery_control", 10, &RecoveryGate::callback, this);
+        probe_sub_ = nh.subscribe("/adeye/vehicle_recovery_probe", 10, &RecoveryGate::callback, this);
         goal_sub_ = nh.subscribe("/move_base_simple/goal", 1, &RecoveryGate::goal, this);
     }
     bool blocked() const { return held_ || waiting_goal_; }
@@ -30,7 +31,9 @@ private:
         const std::string action = message->data.substr(0, split), token = message->data.substr(split + 1);
         if (token.empty() || token.find_first_not_of("0123456789abcdef") != std::string::npos) return;
         std::string phase;
-        if (action == "PREPARE") {
+        if (action == "CHECK") {
+            phase = "capable";
+        } else if (action == "PREPARE") {
             held_ = true;
             if (token != prepared_) { token_ = token; clear_(); prepared_ = token; }
             phase = "prepared";
@@ -46,6 +49,6 @@ private:
     std::string token_, prepared_;
     std::function<void()> clear_;
     ros::Publisher ack_;
-    ros::Subscriber sub_, goal_sub_;
+    ros::Subscriber sub_, probe_sub_, goal_sub_;
 };
 #endif

@@ -1,5 +1,9 @@
 <!-- -->
 <launch>
+    <!-- Preview and live control are separate. Starting the backend starts no trial. -->
+    <arg name="enable_cyclist_preview" default="false"/>
+    <arg name="enable_cyclist_control" default="false"/>
+    <arg name="enable_trajectory_proxy" default="false"/>
 
 
     <env name="ROSCONSOLE_FORMAT" value="[${severity}] [${time}] [${node}]: ${message}"/>
@@ -31,8 +35,6 @@
     <arg name="acceleration_producer_output_topic" default="$(arg live_acceleration_topic)"/>
     <arg name="recorded_acceleration_rate_hz" default="10.0"/>
     <arg name="recorded_acceleration_max_age_s" default="0.3"/>
-    <!-- CAN can store this full range, but that does not mean every value is
-         safe for a test. Use limits approved for the car and test setup. -->
     <arg name="recorded_acceleration_min" default="-0.5"/>
     <arg name="recorded_acceleration_max" default="0.75"/>
     <arg name="recorded_acceleration_max_offset" default="0.2"/>
@@ -44,7 +46,11 @@
     <arg name="recorded_acceleration_recovery_jerk" default="1.0"/>
     <arg name="recorded_input_end_timeout_s" default="2.0"/>
     <arg name="use_recorded_steering" default="$(arg use_recorded_inputs)"/>
-    <!-- Phase 2 goal monitoring only; this does not stop the car. -->
+    <include file="$(find adeye)/launch/fault_injection/cyclist_preview.launch"
+             if="$(eval arg('enable_cyclist_preview') or arg('enable_cyclist_control'))">
+        <arg name="enable_vehicle_control" value="$(eval arg('enable_cyclist_control') and not arg('use_recorded_acceleration') and not arg('use_recorded_steering'))"/>
+    </include>
+    <!-- Goal-progress monitoring. -->
     <arg name="enable_goal_stop_monitor" default="false"/>
     <arg name="enable_vehicle_recovery_monitor" default="true"/>
     <arg name="enable_manual_recovery" default="false"/>
@@ -56,6 +62,8 @@
     <arg name="test_configuration_gnss_path" default="false"/>
     <param name="/adeye/enable_manual_recovery" value="$(arg enable_manual_recovery)"/>
     <param name="/adeye/vehicle_recovery_token" value="" type="str"/>
+    <!-- A full manager launch starts a new session. A monitor-only restart keeps this value. -->
+    <param name="/adeye/goal_stop_retained" value="{}" type="str"/>
     <node pkg="adeye" type="manual_vehicle_recovery.py" name="manual_vehicle_recovery"
           output="screen" if="$(arg enable_manual_recovery)"/>
     <include file="$(find adeye)/launch/vehicle_recovery_monitor.launch"
@@ -73,8 +81,9 @@
     <arg name="goal_stop_speed_gain" default="1.0"/>
     <arg name="goal_stop_jerk_mps3" default="0.5"/>
     <arg name="goal_stop_stopped_speed_mps" default="0.1"/>
-    <arg name="goal_stop_tolerance_m" default="1.0"/>
-    <arg name="goal_stop_approach_distance_m" default="5.0"/>
+    <arg name="goal_stop_tolerance_m" default="0.5"/>
+    <arg name="goal_stop_route_goal_match_m" default="0.5"/>
+    <arg name="goal_stop_approach_distance_m" default="2.0"/>
     <arg name="goal_stop_reaction_time_s" default="0.5"/>
     <include file="$(find adeye)/launch/goal_stop_monitor.launch"
              if="$(eval arg('enable_goal_stop_monitor') or arg('enable_goal_stop'))">
@@ -84,6 +93,7 @@
         <arg name="command_jerk_mps3" value="$(arg goal_stop_jerk_mps3)"/>
         <arg name="stopped_speed_mps" value="$(arg goal_stop_stopped_speed_mps)"/>
         <arg name="goal_tolerance_m" value="$(arg goal_stop_tolerance_m)"/>
+        <arg name="route_goal_match_m" value="$(arg goal_stop_route_goal_match_m)"/>
         <arg name="approach_distance_m" value="$(arg goal_stop_approach_distance_m)"/>
         <arg name="reaction_time_s" value="$(arg goal_stop_reaction_time_s)"/>
     </include>
@@ -130,6 +140,7 @@
             output="screen"
     >
         <!-- Read the car's actual speed and steering from the CAN interface. -->
+        <param name="enable_trajectory_proxy" value="$(arg enable_trajectory_proxy)"/>
         <param name="vehicle_status_source" value="can_topics" />
         <param name="vehicle_speed_topic" value="/current_velocity" />
         <param name="vehicle_steering_angle_topic" value="/sending_angle" />
@@ -247,6 +258,7 @@
         <param name="topic_acceleration_request" value="$(arg acceleration_producer_output_topic)"/>
         <param name="topic_steering_request" value="/old_steering_requested_phy"/>
         <param name="enable_internal_acceleration_faults" value="false"/>
+        <param name="enable_cyclist_control" value="$(eval arg('enable_cyclist_control') and not arg('use_recorded_acceleration') and not arg('use_recorded_steering'))"/>
         <param name="enable_goal_stop" value="$(eval arg('enable_goal_stop') and not arg('use_recorded_acceleration') and not arg('use_recorded_steering'))"/>
         <param name="goal_stop_deceleration_mps2" value="$(arg goal_stop_deceleration_mps2)"/>
         <param name="goal_stop_speed_gain" value="$(arg goal_stop_speed_gain)"/>

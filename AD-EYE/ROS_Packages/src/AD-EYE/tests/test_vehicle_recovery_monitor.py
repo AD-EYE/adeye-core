@@ -59,12 +59,17 @@ class RecoveryPolicyTests(unittest.TestCase):
         self.assertTrue(result["candidate_for_future_recovery"])
         self.assert_read_only(result)
 
+    def test_steering_candidate_has_the_same_read_only_policy(self):
+        result = assess(reason="DRIVER_STEERING_INTERVENTION",
+                        fault_entry_reason="DRIVER_STEERING_INTERVENTION")
+        self.assertTrue(result["candidate_for_future_recovery"])
+        self.assert_read_only(result)
+
     def test_unsupported_fault_classes_are_blocked(self):
         for reason, category in [("CAN_SIGNAL_INVALID", "CAN_COMMUNICATION_FAULT"),
                                  ("WHEEL_LOCK_FAILED", "WHEEL_LOCK_FAULT"),
                                  ("UNKNOWN_CAR_DISENGAGEMENT", "UNSUPPORTED_OR_UNKNOWN_FAULT"),
-                                 ("STOP_COMMAND", "UNSUPPORTED_OR_UNKNOWN_FAULT"),
-                                 ("DRIVER_STEERING_INTERVENTION", "UNSUPPORTED_OR_UNKNOWN_FAULT")]:
+                                 ("STOP_COMMAND", "UNSUPPORTED_OR_UNKNOWN_FAULT")]:
             result = assess(reason=reason, fault_entry_reason=reason)
             self.assertEqual(result["assessment_state"], "BLOCKED")
             self.assertEqual(result["fault_category"], category)
@@ -240,7 +245,7 @@ class RecoveryWiringTests(unittest.TestCase):
         self.assertIn('"/adeye/vehicle_recovery_inputs"', main)
         self.assertIn("vehicle_controller.publishVehicleRecoveryInputs();", main)
 
-    def test_original_terminal_fault_and_intervention_behaviour_remain(self):
+    def test_terminal_fault_and_all_three_driver_interventions_remain_active(self):
         text = self.read("ros2can/ros_canlib/src/vehicle/src/VehicleController.cpp")
         terminal = self.block(text, "void VehicleController::switchState(")
         self.assertIn("if(state_ != VCState::FAULT)", terminal)
@@ -250,7 +255,7 @@ class RecoveryWiringTests(unittest.TestCase):
         interrupt = self.block(text, "void VehicleController::checkDriverInterrupt()")
         self.assertIn('"DRIVER_BRAKE_INTERVENTION"', interrupt)
         self.assertIn('"DRIVER_ACCELERATOR_INTERVENTION"', interrupt)
-        self.assertNotIn('"DRIVER_STEERING_INTERVENTION"', interrupt)
+        self.assertIn('"DRIVER_STEERING_INTERVENTION"', interrupt)
         entry = self.block(text, "void VehicleController::publishVehicleFaultStatus(")
         self.assertIn("state_ == VCState::FAULT && fault_entry_reason_.empty()", entry)
 

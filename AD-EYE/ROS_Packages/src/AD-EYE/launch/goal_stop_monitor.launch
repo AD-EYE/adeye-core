@@ -1,5 +1,5 @@
 <launch>
-    <!-- Lower the requested speed only when enabled. No brake-hold, wheel-lock or CAN commands. -->
+    <!-- Optional goal-stop speed control. -->
     <arg name="enable_speed_control" default="false"/>
     <arg name="goal_topic" default="/move_base_simple/goal"/>
     <arg name="pose_topic" default="/current_pose"/>
@@ -7,12 +7,14 @@
     <arg name="ad_status_topic" default="/adeye/vehicle_fault_status"/>
     <arg name="route_topic" default="/lane_waypoints_array"/>
     <arg name="route_frame" default="map"/>
-    <arg name="route_goal_match_m" default="10.0"/>
+    <arg name="route_goal_match_m" default="0.5"/>
+    <arg name="release_ack_components" default="[/vehicle_controller, /vi_controller]"/>
     <arg name="route_corridor_m" default="3.0"/>
     <arg name="reference_frame" default="map"/>
     <arg name="replay_mode" default="false"/>
-    <arg name="goal_tolerance_m" default="1.0"/>
-    <arg name="approach_distance_m" default="5.0"/>
+    <!-- Small-site starting values. The approach area still grows with speed. -->
+    <arg name="goal_tolerance_m" default="0.5"/>
+    <arg name="approach_distance_m" default="2.0"/>
     <arg name="suggested_deceleration_mps2" default="0.5"/>
     <arg name="command_jerk_mps3" default="0.5"/>
     <arg name="reaction_time_s" default="0.5"/>
@@ -31,6 +33,7 @@
         <param name="route_topic" value="$(arg route_topic)"/>
         <param name="route_frame" value="$(arg route_frame)"/>
         <param name="route_goal_match_m" value="$(arg route_goal_match_m)"/>
+        <rosparam param="release_ack_components" subst_value="true">$(arg release_ack_components)</rosparam>
         <param name="route_corridor_m" value="$(arg route_corridor_m)"/>
         <param name="reference_frame" value="$(arg reference_frame)"/>
         <param name="replay_mode" value="$(arg replay_mode)"/>

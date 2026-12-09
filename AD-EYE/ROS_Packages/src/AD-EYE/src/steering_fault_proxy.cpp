@@ -7,6 +7,7 @@
 
 #include <ros/ros.h>
 #include "recovery_gate.h"
+#include "goal_stop_release_ack.h"
 #include "fault_availability.h"
 #include <std_msgs/Bool.h>
 #include <std_msgs/Float64.h>
@@ -73,6 +74,7 @@ public:
             input_topic_, 1, &SteeringFaultProxy::inputCallback, this
         );
         if (enable_goal_stop_priority_) {
+            goal_release_ack_.reset(new GoalStopReleaseAck(nh_));
             goal_limit_sub_ = nh_.subscribe<std_msgs::Float64>(
                 "/adeye/goal_stop_speed_limit", 1,
                 &SteeringFaultProxy::goalLimitCallback, this);
@@ -95,6 +97,7 @@ public:
             has_latest_input_ = has_last_published_ = false;
             latest_input_ = last_published_value_ = 0.0;
             goal_stop_active_ = has_goal_steering_ = has_can_range_output_ = false;
+            if (goal_release_ack_) goal_release_ack_->reset();
             goal_steering_value_ = last_can_range_output_ = 0.0;
             if (!cancelled.empty()) publishStatus("reset", cancelled, false, 0.0, "cancelled for manual reset; no old command restored");
         }));
@@ -780,6 +783,7 @@ private:
         if (enable_goal_stop_priority_ && message->data == -1.0) {
             goal_stop_active_ = false;
             has_goal_steering_ = false;
+            if (goal_release_ack_) goal_release_ack_->observe(message->data);
             // The cancelled fault stays cancelled. Wait for normal input.
             return;
         }
@@ -789,6 +793,7 @@ private:
         const std::string cancelled_fault = faultName(active_fault_);
         const bool was_fault_active = active_fault_ != Fault::NONE;
         goal_stop_active_ = true;
+        if (goal_release_ack_) goal_release_ack_->observe(message->data);
         // Start from the last steering request that ros2can can represent.
         has_goal_steering_ = has_can_range_output_;
         goal_steering_value_ = last_can_range_output_;
@@ -804,6 +809,7 @@ private:
     }
 
     ros::NodeHandle nh_;
+    std::unique_ptr<GoalStopReleaseAck> goal_release_ack_;
     ros::NodeHandle private_nh_;
     ros::Publisher output_pub_;
     ros::Publisher status_pub_;

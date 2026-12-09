@@ -17,15 +17,21 @@ class FeatureControl:
     #@param sleep_time_on_start Float which default value is #DEFAULT_WAIT_TIME
     #@param sleep_time_on_stop Float which default value is #DEFAULT_WAIT_TIME
     def __init__(self, filepath, feature_name, sleep_time_on_start=DEFAULT_WAIT_TIME,
-                 sleep_time_on_stop=DEFAULT_WAIT_TIME):
+                 sleep_time_on_stop=DEFAULT_WAIT_TIME, launch_args=None):
         self.uuid = rlutil.get_or_generate_uuid(None, False)
         configure_logging(self.uuid)
         self.filepath = filepath
-        self.Launch = parent.ROSLaunchParent(self.uuid, [filepath])
+        self.launch_args = list(launch_args or [])
+        self.Launch = parent.ROSLaunchParent(self.uuid, self.launch_files())
         self.FeatureName = feature_name
         self.sleep_time_on_start = sleep_time_on_start
         self.sleep_time_on_stop = sleep_time_on_stop
 
+
+    def launch_files(self):
+        if self.launch_args:
+            return [(self.filepath, list(self.launch_args))]
+        return [self.filepath]
 
     ##A method to start the feature and its parents, and write the status of the name of the feature and of nodes in a log.
     #@param self The object pointer
@@ -33,7 +39,7 @@ class FeatureControl:
         if self.filepath != "":
             self.uuid = rlutil.get_or_generate_uuid(None, False)
             configure_logging(self.uuid)
-            self.Launch = parent.ROSLaunchParent(self.uuid, [self.filepath])
+            self.Launch = parent.ROSLaunchParent(self.uuid, self.launch_files())
             self.Launch.start()
             rospy.loginfo("%s: Started feature - %s", rospy.get_name(), self.FeatureName)
             time.sleep(self.sleep_time_on_start)

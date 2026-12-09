@@ -1,4 +1,6 @@
 <launch>
+  <arg name="enable_cyclist_preview" default="false"/>
+  <arg name="enable_cyclist_control" default="false"/>
   <arg name="enable_manual_recovery" default="false"/>
   <arg name="enable_test_configuration_monitor" default="false"/>
   <arg name="test_configuration_profile" default="gnss_faults"/>
@@ -7,7 +9,7 @@
 
       The vehicle's NavSatFix input is passed through the sensor fault
       injector before the existing GNSS broadcaster converts it to
-      /gnss_pose. Do not start another gnss_broadcaster at the same time.
+      /gnss_pose.
       Steering, acceleration and LiDAR keep their base/direct paths.
     -->
     <arg name="gnss_input_topic" default="/fix"/>
@@ -18,6 +20,8 @@
     <arg name="use_recorded_inputs" default="false"/>
 
     <include file="$(find adeye)/launch/manager_real_world.launch">
+      <arg name="enable_cyclist_preview" value="$(arg enable_cyclist_preview)"/>
+      <arg name="enable_cyclist_control" value="$(arg enable_cyclist_control)"/>
       <arg name="enable_manual_recovery" value="$(arg enable_manual_recovery)"/>
       <arg name="enable_test_configuration_monitor" value="$(arg enable_test_configuration_monitor)"/>
       <arg name="test_configuration_profile" value="$(arg test_configuration_profile)"/>

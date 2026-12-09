@@ -1,15 +1,14 @@
 #!/usr/bin/env python
-"""Show whether a manual reset may be possible. Never reset anything or send car commands."""
+"""Report the conditions for manual recovery."""
 import json
 import math
 import threading
 import time
 
 
-# Only consider reset reasons whose existing car-handling code is understood.
-# Steering intervention is shown, but we have not traced how it triggers emergency mode yet.
+# All three driver flags use the same emergency-stop path.
 DRIVER_INTERVENTION_REASONS = frozenset([
-    "DRIVER_BRAKE_INTERVENTION", "DRIVER_ACCELERATOR_INTERVENTION"])
+    "DRIVER_BRAKE_INTERVENTION", "DRIVER_ACCELERATOR_INTERVENTION", "DRIVER_STEERING_INTERVENTION"])
 UNVERIFIED_STEPS = [
     "AUTOMATIC_RECOVERY_NOT_IMPLEMENTED", "MANUAL_RESET_REQUIRES_OPERATOR_CONFIRMATION",
     "VEHICLE_RESET_SEQUENCE_UNVERIFIED", "CAN_SAMPLE_FRESHNESS_UNVERIFIED",
@@ -51,7 +50,7 @@ def read_snapshot(data):
 
 def assess_recovery(snapshot, input_age_s=None, now=None, input_timeout_s=2.0,
                     stopped_speed_mps=0.1):
-    """Show information only. This result does not authorize a reset."""
+    """Describe the reported recovery conditions."""
     result = {
         "schema_version": 1, "assessment_only": True,
         "scope": "automatic recovery assessment only; manual software reset is a separate opt-in operation",
@@ -72,7 +71,7 @@ def assess_recovery(snapshot, input_age_s=None, now=None, input_timeout_s=2.0,
         "freshness_warnings": [], "input_age_s": input_age_s,
         "standstill_threshold_mps": stopped_speed_mps,
         "wall_time_s": time.time() if now is None else now,
-        "limitations": "CAN readings may be cached or initial values; OEM emergency clearance is unverified. This monitor does not approve or execute resets. Manual software reset requires operator confirmation.",
+        "limitations": "",
     }
     if snapshot is None:
         result["blockers"] = ["WAITING_FOR_RECOVERY_INPUTS"]

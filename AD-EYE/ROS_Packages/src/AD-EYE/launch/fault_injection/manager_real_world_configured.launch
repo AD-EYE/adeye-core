@@ -1,4 +1,7 @@
 <launch>
+  <arg name="enable_cyclist_preview" default="false"/>
+  <arg name="enable_cyclist_control" default="false"/>
+  <arg name="enable_trajectory_proxy" default="false"/>
   <!-- Use launch_configured_manager.py to read saved settings. This file never reads them itself. -->
   <arg name="enable_steering_proxy" default="false"/>
   <arg name="enable_acceleration_proxy" default="false"/>
@@ -16,6 +19,9 @@
   <arg name="enable_physical_fault_timeout" default="true"/>
 
   <include file="$(find adeye)/launch/manager_real_world.launch">
+    <arg name="enable_cyclist_preview" value="$(arg enable_cyclist_preview)"/>
+    <arg name="enable_cyclist_control" value="$(arg enable_cyclist_control)"/>
+    <arg name="enable_trajectory_proxy" value="$(arg enable_trajectory_proxy)"/>
     <arg name="enable_test_configuration_monitor" value="true"/>
     <arg name="test_configuration_profile" value="configured"/>
     <arg name="test_configuration_startup_enabled" value="true"/>

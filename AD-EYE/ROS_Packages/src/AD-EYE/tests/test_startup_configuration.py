@@ -56,6 +56,25 @@ class StartupConfigurationTests(unittest.TestCase):
         self.assertIn("enable_steering_faults:=true", arguments)
         self.assertFalse(self.store.launch_settings["steering_proxy"])
 
+    def test_cyclist_preview_is_an_optional_launch_flag_not_a_saved_setting(self):
+        original = launch_arguments(self.path)
+        self.assertFalse(any("enable_cyclist_preview" in value for value in original))
+        self.assertEqual(launch_arguments(self.path, cyclist_preview=True),
+                         original + ["enable_cyclist_preview:=true"])
+        self.assertFalse(os.path.exists(os.path.dirname(self.path)))
+        self.change("module", "steering_faults", True)
+        self.change("save")
+        with open(self.path, "rb") as stream:
+            saved = stream.read()
+        configured = launch_arguments(self.path)
+        self.assertEqual(launch_arguments(self.path, cyclist_preview=True),
+                         configured + ["enable_cyclist_preview:=true"])
+        self.assertEqual(launch_arguments(self.path, ignore_saved=True, cyclist_preview=True),
+                         original + ["enable_cyclist_preview:=true"])
+        with open(self.path, "rb") as stream:
+            self.assertEqual(stream.read(), saved)
+        self.assertNotIn("cyclist_preview", read_file(self.path)[0])
+
     def test_invalid_routes_can_be_drafted_but_not_saved(self):
         for key in ("recorded_acceleration", "steering_faults"):
             self.change("set", key, True)

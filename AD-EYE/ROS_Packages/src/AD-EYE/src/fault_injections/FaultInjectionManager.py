@@ -74,6 +74,8 @@ class FaultInjectionManager:
             "~fault_log_compress_rotated", True
         )
         self._last_fault_log_entries = {}
+        self._trajectory_event_ids = []
+        self._cyclist_event_ids = []
         try:
             self._open_new_fault_log()
             self._prune_fault_logs()
@@ -96,6 +98,10 @@ class FaultInjectionManager:
         )
 
         self.manager_state_machine = manager_state_machine
+        rospy.Subscriber("/adeye/trajectory_fault_events", String,
+                         self.trajectoryFaultEventCallback, queue_size=50)
+        rospy.Subscriber("/adeye/cyclist_control/events", String,
+                         self.cyclistFaultEventCallback, queue_size=50)
         self.republishing_vehicle_cmd = False
 
         self.send_wheel_state_pub = rospy.Publisher(
@@ -286,6 +292,42 @@ class FaultInjectionManager:
             except (IOError, OSError, ValueError) as error:
                 self._warn_fault_log_error(error)
             self._publish_fault_log_message(line)
+
+    def trajectoryFaultEventCallback(self, msg):
+        try:
+            data = json.loads(msg.data)
+            if (not isinstance(data, dict) or data.get("source") != "trajectory"
+                    or data.get("schema_version") != 1
+                    or not isinstance(data.get("event_id"), (str, type(u"")))
+                    or not data.get("event_id") or not data.get("event")):
+                raise ValueError("Invalid trajectory event")
+            with self._fault_log_lock:
+                if data["event_id"] in self._trajectory_event_ids:
+                    return
+                self._trajectory_event_ids.append(data["event_id"])
+                self._trajectory_event_ids = self._trajectory_event_ids[-256:]
+                self.logFault("TRAJECTORY:" + str(data["event"]),
+                              json.dumps(data, sort_keys=True, allow_nan=False), force=True)
+        except (ValueError, TypeError) as error:
+            rospy.logwarn("Invalid trajectory fault event: %s", error)
+
+    def cyclistFaultEventCallback(self, msg):
+        try:
+            data = json.loads(msg.data)
+            if (not isinstance(data, dict) or data.get("source") != "cyclist_control"
+                    or data.get("schema_version") != 1 or not data.get("event")
+                    or not isinstance(data.get("event_id"), (str, type(u""))) or not data["event_id"]):
+                raise ValueError("Invalid cyclist test event")
+            encoded = json.dumps(data, sort_keys=True, allow_nan=False)
+            with self._fault_log_lock:
+                if data["event_id"] in self._cyclist_event_ids:
+                    return
+                self._cyclist_event_ids.append(data["event_id"])
+                self._cyclist_event_ids = self._cyclist_event_ids[-256:]
+                self.logFault("CYCLIST:" + str(data["event"]),
+                              encoded, force=True)
+        except (ValueError, TypeError) as error:
+            rospy.logwarn("Invalid cyclist test event: %s", error)
 
     def physicalFaultStatusCallback(self, msg):
         """Persist and publish physical actuator acceptance and timeout state."""

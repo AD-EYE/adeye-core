@@ -12,6 +12,8 @@ std::unique_ptr<RecoveryGate> recovery_gate;
 #include <std_msgs/String.h>
 #include "PID.h"
 #include "goal_stop_acceleration.h"
+#include "goal_stop_release_ack.h"
+#include "cyclist_speed_control.h"
 // #include <PID.h>
 #include <functional>
 
@@ -252,6 +254,13 @@ public:
 
     void velocityRequestedCallback(const geometry_msgs::TwistStamped::ConstPtr& msg) {
         if (recovery_gate && recovery_gate->blocked()) return;
+        if (cyclist_) {
+            if (cyclist_->session.record.active && !std::isfinite(msg->twist.linear.x)) {
+                cyclist_->last_error = "Invalid speed target rejected; last accepted target retained";
+                return;
+            }
+            cyclist_->have_target = std::isfinite(msg->twist.linear.x);
+        }
         ROS_DEBUG("Desired TwistS: Long. Vel. = %f, Rot. Spd. = %f", msg->twist.linear.x, msg->twist.angular.z);
         linear_speed_target_ = msg->twist.linear.x;
         angular_speed_target_ = msg->twist.angular.z;
@@ -260,32 +269,91 @@ public:
     }
 
     void velocityCurrentCallback(const geometry_msgs::TwistStamped::ConstPtr& msg) {
+        if (cyclist_) {
+            if (cyclist_->session.record.active && !std::isfinite(msg->twist.linear.x)) {
+                cyclist_->last_error = "Invalid CAN speed rejected; last accepted feedback retained";
+                return;
+            }
+            cyclist_->have_speed = std::isfinite(msg->twist.linear.x);
+        }
         ROS_DEBUG("Current velocity: Long. Vel. = %f, Rot. Spd. = %f", msg->twist.linear.x, msg->twist.angular.z);
         linear_speed_current_ = msg->twist.linear.x;
         angular_speed_current_ = msg->twist.angular.z;
     }
 
     void updatePID() {
-        if (recovery_gate && recovery_gate->blocked()) return;
+        if (recovery_gate && recovery_gate->blocked()) { reportGoalStop("blocked_recovery"); return; }
+        if (cyclist_) {
+            cyclist_->nominal = linear_speed_target_;
+            cyclist_->speed = linear_speed_current_;
+            cyclist_->goal_stop = goal_stop_enabled_ && has_goal_speed_limit_;
+            // Scenario protection stays first. Goal stop must report, not hide, this block.
+            if (cyclist_->session.record.blocked) { reportGoalStop("blocked_scenario_retained"); cyclist_->status(); return; }
+            if (cyclist_->session.record.active && (!cyclist_->have_target || !cyclist_->have_speed)) {
+                reportGoalStop("blocked_scenario_inputs"); cyclist_->status(); return;
+            }
+            if (cyclist_->reset_target || (cyclist_was_active_ && !cyclist_->session.record.active)) {
+                // A finished test must not reuse its stored cruising target.
+                linear_speed_target_ = 0.0;
+                accelPIDController.resetForRecovery();
+                cyclist_->reset_target = false;
+            }
+            cyclist_was_active_ = cyclist_->session.record.active;
+        }
         // Check the limit on every update so repeated old /TwistS messages cannot undo the stop.
         double target = linear_speed_target_;
+        if (cyclist_ && cyclist_->session.record.active) {
+            try { target = cyclist_->session.target(target); }
+            catch (const std::exception& error) {
+                reportGoalStop("blocked_scenario_target"); cyclist_->last_error = error.what(); cyclist_->status(); return;
+            }
+            if (linear_speed_current_ < 0 || !std::isfinite(linear_speed_current_)) {
+                cyclist_->last_error = "Cyclist scenario cannot use reverse or invalid speed feedback";
+                reportGoalStop("blocked_scenario_speed");
+                cyclist_->status(); return;
+            }
+        }
+        if (cyclist_) cyclist_->effective = target;
         if (goal_stop_enabled_ && has_goal_speed_limit_) {
             target = std::copysign(std::min(std::abs(target), goal_speed_limit_), target);
+            if (cyclist_) cyclist_->effective = target;
+            changeCyclistMode(3);
             try {
                 sendAcceleration(goal_stop_acceleration_.update(std::abs(target), linear_speed_current_, ros::WallTime::now().toSec()));
             } catch (const std::exception& error) {
+                reportGoalStop("controller_error");
                 ROS_ERROR_THROTTLE(5.0, "Goal-stop acceleration not sent: %s", error.what());
             }
             return;
         }
+        reportGoalStop("no_stop_requested");
+        if (cyclist_ && cyclist_->session.slowing()) {
+            changeCyclistMode(2);
+            try { sendAcceleration(cyclist_acceleration_.update(target, linear_speed_current_, ros::WallTime::now().toSec())); }
+            catch (const std::exception& error) { cyclist_->last_error = error.what(); cyclist_->status(); }
+            return;
+        }
+        changeCyclistMode(cyclist_ && cyclist_->session.record.active ? 1 : 0);
         accelPIDController.setTarget(target);
         accelPIDController.tick();
+    }
+
+    void enableCyclistControl(bool enabled, ros::NodeHandle* nh) {
+        if (enabled) cyclist_.reset(new CyclistSpeedControl(*nh));
+    }
+
+    void cyclistTelemetry() {
+        if (!cyclist_) return;
+        cyclist_->recovery = recovery_gate && recovery_gate->blocked();
+        if (cyclist_->recovery) cyclist_->interrupt("Manual recovery requested; script will not resume");
+        cyclist_->status();
     }
 
     void enableGoalStop(bool enabled, ros::NodeHandle* nh, double deceleration = 0.5,
                         double gain = 1.0, double jerk = 0.5, double stopped_speed = 0.1) {
         goal_stop_enabled_ = enabled;
         if (enabled) {
+            goal_release_ack_.reset(new GoalStopReleaseAck(*nh, "controller"));
             goal_stop_acceleration_ = GoalStopAcceleration(deceleration, gain, jerk, stopped_speed);
             pub_goal_stop_acceleration = nh->advertise<std_msgs::Float64>(
                 "/adeye/goal_stop_acceleration", 1);
@@ -302,11 +370,12 @@ public:
             if (has_goal_speed_limit_) {
                 // Do not immediately reuse the previous goal's stored target.
                 linear_speed_target_ = 0.0;
+                goal_stop_acceleration_.reset();
+                accelPIDController.resetForRecovery();
             }
             has_goal_speed_limit_ = false;
-            goal_stop_acceleration_.reset();
-            accelPIDController.resetForRecovery();
             goal_speed_limit_ = 0.0;
+            if (goal_release_ack_) goal_release_ack_->observe(msg->data);
             return;
         }
         if (!std::isfinite(msg->data) || msg->data < 0.0) {
@@ -321,6 +390,7 @@ public:
         goal_speed_limit_ = has_goal_speed_limit_
             ? std::min(goal_speed_limit_, msg->data) : msg->data;
         has_goal_speed_limit_ = true;
+        if (goal_release_ack_) goal_release_ack_->observe(msg->data);
     }
 
     void updateSteering() {
@@ -354,13 +424,29 @@ public:
     }
 
 private:
+    void reportGoalStop(const std::string& phase) {
+        if (goal_release_ack_) goal_release_ack_->report(phase);
+    }
+    void changeCyclistMode(int mode) {
+        if (!cyclist_ || cyclist_mode_ == mode) return;
+        accelPIDController.resetForRecovery();
+        if (mode == 2) {
+            const auto& settings = cyclist_->session.record;
+            cyclist_acceleration_ = GoalStopAcceleration(settings.deceleration, 1.0, settings.jerk, settings.stopped_speed);
+        } else cyclist_acceleration_.reset();
+        if (mode == 3) goal_stop_acceleration_.reset();
+        cyclist_mode_ = mode;
+    }
+
     void sendAcceleration(double req) {
+        if (cyclist_) { cyclist_->acceleration = req; cyclist_->have_output = true; }
         if (goal_stop_enabled_ && has_goal_speed_limit_) {
-            // This is the PID result with the goal speed limit applied, before faults.
+            // The separate goal-stop controller produced this request; it bypasses faults.
             std_msgs::Float64 goal_command;
             goal_command.data = req;
             pub_goal_stop_acceleration.publish(goal_command);
             pub_acceleration.publish(goal_command);
+            if (goal_release_ack_) goal_release_ack_->report("controller_output", req);
             return;
         }
         // ===== AD-EYE fault-injection change: apply GUI fault state =====
@@ -430,10 +516,12 @@ private:
 
 public:
     void clearForRecovery() {
+        if (cyclist_) cyclist_->interrupt("Manual recovery requested; retained speed ceiling requires clearance");
         linear_speed_target_ = angular_speed_target_ = 0.0;
         accelPIDController.resetForRecovery();
         has_goal_speed_limit_ = false; goal_speed_limit_ = 0.0;
         goal_stop_acceleration_.reset();
+        if (goal_release_ack_) goal_release_ack_->reset();
         const std::string cancelled = active_acceleration_fault;
         active_acceleration_fault.clear();
         acceleration_offset = acceleration_saturation = acceleration_oscillation = frozen_acceleration = last_unfaulted_acceleration = 0.0;
@@ -450,6 +538,11 @@ private:
     bool has_goal_speed_limit_ = false;
     double goal_speed_limit_ = 0.0;
     GoalStopAcceleration goal_stop_acceleration_;
+    std::unique_ptr<GoalStopReleaseAck> goal_release_ack_;
+    GoalStopAcceleration cyclist_acceleration_;
+    std::unique_ptr<CyclistSpeedControl> cyclist_;
+    bool cyclist_was_active_ = false;
+    int cyclist_mode_ = -1;
 
     double P_, I_, D_;
 
@@ -512,6 +605,9 @@ int main(int argc, char** argv) {
     private_nh.param("goal_stop_jerk_mps3", goal_jerk, 0.5);
     private_nh.param("goal_stop_stopped_speed_mps", goal_stopped_speed, 0.1);
     ttv.enableGoalStop(enable_goal_stop, &nh, goal_deceleration, goal_gain, goal_jerk, goal_stopped_speed);
+    bool enable_cyclist_control = false;
+    private_nh.param("enable_cyclist_control", enable_cyclist_control, false);
+    ttv.enableCyclistControl(enable_cyclist_control, &nh);
     ros::Subscriber sub_goal_speed_limit;
     if (enable_goal_stop) {
         sub_goal_speed_limit = nh.subscribe(
@@ -539,6 +635,7 @@ int main(int argc, char** argv) {
         ros::spinOnce();
         ttv.updatePID();
         ttv.updateSteering();
+        ttv.cyclistTelemetry();
         r.sleep();
     }
     return 0;

@@ -1,4 +1,5 @@
 """Check manual-reset steps and inspect the C++ code without building ROS locally."""
+import ast
 import json
 import os
 import re
@@ -6,6 +7,7 @@ import sys
 import threading
 import unittest
 import xml.etree.ElementTree as ET
+from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 import manual_vehicle_recovery as manual
 
@@ -32,7 +34,7 @@ class ResetPolicyTests(unittest.TestCase):
             with self.assertRaises(ValueError): manual.validate_reset(sample(**changes), True)
 
     def test_stop_and_accelerator_faults_are_identified_software_reset_candidates(self):
-        for reason in ["STOP_COMMAND", "DRIVER_ACCELERATOR_INTERVENTION"]:
+        for reason in ["STOP_COMMAND", "DRIVER_ACCELERATOR_INTERVENTION", "DRIVER_STEERING_INTERVENTION"]:
             manual.validate_reset(sample(reason=reason, fault_entry_reason=reason), True)
 
     def test_missing_motion_or_ad_off_evidence_refuses_reset(self):
@@ -196,8 +198,10 @@ class ResetSourceGuards(unittest.TestCase):
     def test_existing_driver_emergency_and_stop_command_paths_remain_present(self):
         text = self.read("ros2can/ros_canlib/src/vehicle/src/VehicleController.cpp")
         intervention = self.block(text, "void VehicleController::checkDriverInterrupt()")
+        self.assertNotIn("if (recovery_held_) return", intervention)
         for marker in ["DrvrIntvStsDrvrIntvByBrkPedl", "DrvrIntvStsDrvrIntvByAccrPedl",
-                       "DRIVER_BRAKE_INTERVENTION", "DRIVER_ACCELERATOR_INTERVENTION", "emergency_stop("]:
+                       "DrvrIntvStsDrvrIntvBySteering", "DRIVER_BRAKE_INTERVENTION",
+                       "DRIVER_ACCELERATOR_INTERVENTION", "DRIVER_STEERING_INTERVENTION", "emergency_stop("]:
             self.assertIn(marker, intervention)
         emergency = self.block(text, "void VehicleController::emergency_stop(")
         self.assertIn("state_ = VCState::FAULT", emergency)
@@ -212,7 +216,9 @@ class ResetSourceGuards(unittest.TestCase):
     def test_both_driving_commands_and_all_gui_commands_are_held(self):
         text = self.read("ros2can/ros_canlib/src/vehicle/src/VehicleController.cpp")
         for method in ["scSteer(double", "scAccelerate(double", "scEnterAD()"]:
-            self.assertIn("if (recovery_held_) return", self.block(text, "void VehicleController::" + method))
+            # A diagnostic report inside the hold check must still end in a return.
+            self.assertRegex(self.block(text, "void VehicleController::" + method),
+                             r"if \(recovery_held_\)\s*(?:return;|\{[^{}]*return;\s*\})")
         hvi = self.read("ros2can/ros_canlib/src/vehicle/src/HVIController.cpp")
         self.assertIn("vh_.recoveryHeld() && command != HVICommand::STOP_command", hvi)
 
@@ -327,6 +333,206 @@ class TopicRecoveryTests(unittest.TestCase):
         self.assertEqual(status["speed_mps"], 2)
         self.assertIn("FAULT", status["request_blocker"])
         self.assertEqual(status["request_session"], "a" * 32)
+
+    def test_latched_requests_never_start_recovery(self):
+        message = self.message()
+        message._connection_header = {"latching": "1"}
+        self.node.topic_request(message)
+        self.assertEqual(self.calls, [])
+
+    def test_restart_required_is_reported_and_refuses_retry_even_for_supported_fault(self):
+        self.node.restart_required = True
+        self.node.commands_held = True
+        self.node.phase = "failed"
+        self.node.request = manual.ManualVehicleRecovery.request.__get__(self.node)
+        self.node.topic_request(self.message())
+        self.assertFalse(self.replies[-1]["success"])
+        self.assertIn("Restart the manager", self.replies[-1]["message"])
+        self.assertTrue(self.statuses[-1]["restart_required"])
+        self.assertTrue(self.statuses[-1]["held"])
+        self.assertFalse(self.statuses[-1]["can_request"])
+
+
+class PreflightTests(unittest.TestCase):
+    def setUp(self):
+        self.node = manual.ManualVehicleRecovery.__new__(manual.ManualVehicleRecovery)
+        node = self.node
+        node.lock = threading.RLock(); node.pending_gui = set(); node.token = ""
+        node.required = set(); node.acks = {}; node.probe_token = ""; node.probe_acks = set()
+        node.failed_ack = False; node.commands_held = False
+        node.String = lambda **kwargs: Obj(**kwargs)
+        self.sent = []
+        node.control = Obj(publish=lambda msg: self.sent.append(msg.data))
+        node.stage = lambda phase, detail: setattr(node, "phase", phase)
+
+    def test_unsupported_publisher_rejects_before_any_hold_or_can_restart(self):
+        with self.assertRaisesRegex(RuntimeError, "/play_123"):
+            self.node.preflight([["/acceleration_requested_phy", ["/play_123"]]],
+                                [[manual.PROBE, ["/vi_controller"]]], ["/vi_controller"])
+        self.assertEqual(self.sent, [])
+        self.assertFalse(self.node.commands_held)
+        self.assertEqual(self.node.token, "")
+
+    def test_all_known_and_renamed_command_sources_confirm_support_before_prepare(self):
+        node = self.node
+        node.pending_gui.add("gui-test")
+        expected = {"/vi_controller", "/trajectory_fault_proxy", "/renamed_controller", "gui-test"}
+        def wait(predicate, action):
+            self.assertEqual(action, "CHECK")
+            self.assertFalse(predicate())
+            for name in expected:
+                node.ack(Obj(data=json.dumps(dict(component=name, token=node.probe_token, phase="capable"))))
+            self.assertTrue(predicate())
+        node.wait = wait
+        node.preflight([["/TwistS", ["/renamed_controller"]]],
+                       [[manual.PROBE, list(expected - {"gui-test"})]],
+                       ["/vi_controller", "/trajectory_fault_proxy", "/renamed_controller"])
+        self.assertEqual(node.required, expected)
+        self.assertEqual(node.token, "")
+        self.assertEqual(node.acks, {})
+        self.assertEqual(self.sent, [])
+
+    def test_disconnected_pending_panel_fails_before_new_hold_and_is_not_silently_discarded(self):
+        node = self.node
+        node.pending_gui = {"gui-disconnected"}
+        def wait(predicate, action):
+            self.assertEqual(action, "CHECK")
+            node.probe_acks.add("/vi_controller")
+            self.assertFalse(predicate())
+            raise RuntimeError("missing: gui-disconnected")
+        node.wait = wait
+        with self.assertRaisesRegex(RuntimeError, "No new command hold was applied"):
+            node.preflight([], [[manual.PROBE, ["/vi_controller"]]], ["/vi_controller"])
+        self.assertEqual(node.pending_gui, {"gui-disconnected"})
+        self.assertFalse(node.commands_held)
+        self.assertEqual(self.sent, [])
+
+    def test_old_probe_reply_is_not_a_cleanup_or_capability_confirmation(self):
+        self.node.probe_token = "abcd"
+        self.node.ack(Obj(data=json.dumps(dict(component="/vi_controller", token="old", phase="capable"))))
+        self.assertEqual(self.node.probe_acks, set())
+        self.assertEqual(self.node.acks, {})
+
+    def test_failed_stage_explicitly_distinguishes_retry_from_manager_restart(self):
+        for phase in ["preparing", "restarting", "initializing", "releasing"]:
+            self.node.phase = phase
+            self.node.abort("confirmation missing")
+            self.assertEqual(self.node.failed_stage, phase)
+            self.assertEqual(self.node.restart_required, phase != "preparing")
+        self.assertEqual(self.sent[-2:], ["PREPARE:", "ABORT:"])
+
+    def test_capability_check_does_not_replace_latched_control_or_use_ros_time(self):
+        with open(os.path.join(os.path.dirname(__file__), "..", "src", "manual_vehicle_recovery.py")) as source:
+            text = source.read()
+        self.assertIn('Publisher(PROBE, String, queue_size=10, latch=False)', text)
+        self.assertNotIn('rospy.Timer(', text)
+        with open(os.path.join(os.path.dirname(__file__), "..", "include", "recovery_gate.h")) as source:
+            gate = source.read()
+        self.assertIn('vehicle_recovery_probe', gate)
+        check = gate.split('if (action == "CHECK") {', 1)[1].split('} else', 1)[0]
+        self.assertIn('phase = "capable"', check)
+        self.assertNotIn('clear_', check)
+        self.assertNotIn('held_ =', check)
+
+    def test_sensor_and_goal_stop_checks_do_not_clear_faults_goals_or_holds(self):
+        package = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        for filename, class_name in [("fault_injections/SensorFaultInjectionManager.py", "SensorFaultInjectionManager"),
+                                     ("physical_goal_stop_monitor.py", "PhysicalGoalStopMonitor")]:
+            with open(os.path.join(package, "src", filename)) as source:
+                tree = ast.parse(source.read())
+            owner = next(item for item in tree.body if isinstance(item, ast.ClassDef) and item.name == class_name)
+            callback = next(item for item in owner.body if isinstance(item, ast.FunctionDef) and item.name == "recovery_callback")
+            namespace = dict(json=json, rospy=Obj(get_name=lambda: "/component"), String=lambda **kwargs: Obj(**kwargs))
+            exec(compile(ast.Module(body=[callback], type_ignores=[]), filename, "exec"), namespace)
+            sent, goal = [], object()
+            node = Obj(lock=threading.RLock(), _lock=threading.RLock(),
+                       rospy=namespace["rospy"], String=namespace["String"], recovery_hold=False,
+                       recovery_token="existing", active_fault="test fault", goal=goal,
+                       recovery_ack=Obj(publish=lambda msg: sent.append(json.loads(msg.data))))
+            namespace["recovery_callback"](node, Obj(data="CHECK:aabb"))
+            self.assertEqual(sent[-1]["phase"], "capable")
+            self.assertFalse(node.recovery_hold)
+            self.assertIs(node.goal, goal)
+            self.assertEqual(node.active_fault, "test fault")
+            self.assertEqual(node.recovery_token, "existing")
+
+    def test_failed_hold_broadcast_still_reports_failure_and_requires_manager_restart(self):
+        self.node.phase = "preparing"
+        calls = []
+        def send(action):
+            calls.append(action)
+            raise RuntimeError("ROS connection closed")
+        self.node.send = send
+        self.node.abort("cleanup failed")
+        self.assertEqual(calls, ["PREPARE", "ABORT"])
+        self.assertTrue(self.node.restart_required)
+        self.assertEqual(self.node.phase, "failed")
+
+
+class RequestLifecycleTests(unittest.TestCase):
+    def execute(self, fail_initialization=False):
+        node = manual.ManualVehicleRecovery.__new__(manual.ManualVehicleRecovery)
+        node.lock = threading.RLock(); node.operation_lock = threading.Lock()
+        node.snapshot = sample(); node.phase = "idle"; node.detail = ""; node.token = ""
+        node.required = set(); node.pending_gui = set(); node.acks = {}; node.probe_acks = set()
+        node.probe_token = ""; node.commands_held = node.restart_required = node.failed_ack = False
+        node.String = node.Response = lambda **kwargs: Obj(**kwargs)
+        node.status_pub = Obj(publish=lambda msg: None)
+        trace = []
+        node.rospy = Obj(get_name=lambda: "/manual_vehicle_recovery",
+                         set_param=lambda key, value: trace.append((key, value)))
+        node.control = Obj(publish=lambda msg: trace.append(msg.data.split(":")[0]))
+        components = ["/vi_controller", "/trajectory_fault_proxy"]
+        def launch(specification):
+            trace.append("launch")
+            node.snapshot = sample(state="INITIALIZING", boot_id="456-new", reason="NONE", fault_entry_reason="NONE")
+            return Obj()
+        node.launcher = Obj(launch=launch)
+        def wait(predicate, action=None, seconds=15.0):
+            if fail_initialization and action == "INITIALIZE":
+                raise RuntimeError("initialization not confirmed")
+            if action == "CHECK":
+                trace.append("CHECK")
+                node.probe_acks.update(components)
+            elif action:
+                node.send(action)
+                phase = ("prepared" if node.phase == "preparing" else "booted") if action == "PREPARE" else {
+                    "INITIALIZE": "initialized", "RELEASE": "released"}[action]
+                for name in components:
+                    node.acks[(name, phase)] = dict(boot_id="456-new")
+            self.assertTrue(predicate())
+        node.wait = wait
+        graph = Obj(getSystemState=lambda: ([["/steering_requested_phy", ["/vi_controller"]]],
+                                            [[manual.PROBE, components]], []))
+        rosnode = Obj(get_api_uri=lambda *args: "http://127.0.0.1:1234", get_node_names=lambda: components,
+                      kill_nodes=lambda names: (trace.append("kill") or names, []))
+        with mock.patch.dict(sys.modules, {"rosnode": rosnode, "rosgraph": Obj(Master=lambda name: graph)}), \
+             mock.patch("socket.getaddrinfo", return_value=[(0, 0, 0, "", ("127.0.0.1", 0))]), \
+             mock.patch("xmlrpc.client.ServerProxy", return_value=Obj(getPid=lambda name: (1, "", 123))), \
+             mock.patch("builtins.open", mock.mock_open(read_data=b"/local/vi_controller\0__name:=vi_controller\0__log:=old.log\0")), \
+             mock.patch("os.kill", side_effect=OSError(manual.errno.ESRCH, "not running")), \
+             mock.patch.dict(sys.modules, {"roslaunch": Obj(core=Obj(Node=lambda *args, **kwargs: Obj(**kwargs))) }):
+            result = node.request(Obj(data=True))
+        return node, result, trace
+
+    def test_confirmed_request_checks_support_then_cleans_restarts_initializes_and_releases(self):
+        node, result, trace = self.execute()
+        self.assertTrue(result.success)
+        self.assertEqual([entry for entry in trace if isinstance(entry, str)],
+                         ["CHECK", "PREPARE", "kill", "launch", "PREPARE", "INITIALIZE", "RELEASE"])
+        self.assertEqual(trace[-1], (manual.TOKEN_PARAM, ""))
+        self.assertFalse(node.commands_held)
+        self.assertEqual(node.phase, "complete")
+        self.assertIn("ros2can restarted in INITIALIZING", result.message)
+
+    def test_partial_restart_failure_keeps_hold_and_requires_manager_restart(self):
+        node, result, trace = self.execute(fail_initialization=True)
+        self.assertFalse(result.success)
+        self.assertTrue(node.commands_held)
+        self.assertTrue(node.restart_required)
+        self.assertEqual(node.phase, "failed")
+        self.assertEqual(trace[-2:], ["PREPARE", "ABORT"])
+        self.assertNotIn("RELEASE", trace)
 
 
 if __name__ == "__main__": unittest.main()

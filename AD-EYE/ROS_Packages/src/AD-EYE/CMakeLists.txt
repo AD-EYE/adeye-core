@@ -413,6 +413,8 @@ catkin_install_python(PROGRAMS src/zed_driver.py
 )
 
 catkin_install_python(PROGRAMS
+  src/trajectory_fault_proxy.py
+  src/cyclist_preview_node.py
   src/test_configuration_monitor.py
   src/launch_configured_manager.py
   src/physical_goal_stop_monitor.py
@@ -432,7 +434,40 @@ install(FILES src/test_feature_registry.py DESTINATION ${CATKIN_PACKAGE_BIN_DEST
 install(FILES src/fault_availability.py src/fault_availability_coordinator.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 install(FILES src/startup_configuration.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 install(FILES src/configuration_diagnostics.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+install(FILES src/trajectory_shift.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+install(FILES src/trajectory_shift_session.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+install(FILES src/cyclist_preview_model.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+install(FILES src/cyclist_live_control.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+install(FILES src/road_user_scenarios.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+install(FILES src/road_user_preview_model.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+install(FILES launch/fault_injection/cyclist_preview.launch
+  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/launch/fault_injection)
+# Keep the helpers beside catkin's Python launcher in the development workspace too.
+foreach(helper trajectory_shift trajectory_shift_session cyclist_preview_model road_user_scenarios road_user_preview_model)
+  configure_file(src/${helper}.py ${CATKIN_DEVEL_PREFIX}/${CATKIN_PACKAGE_BIN_DESTINATION}/${helper}.py COPYONLY)
+endforeach()
+
+configure_file(src/cyclist_live_control.py ${CATKIN_DEVEL_PREFIX}/${CATKIN_PACKAGE_BIN_DESTINATION}/cyclist_live_control.py COPYONLY)
 
 if(CATKIN_ENABLE_TESTING)
   catkin_add_gtest(test_goal_stop_acceleration tests/test_goal_stop_acceleration.cpp)
+  add_executable(test_goal_stop_release_ack tests/test_goal_stop_release_ack.cpp)
+  target_include_directories(test_goal_stop_release_ack BEFORE PRIVATE tests/goal_stop_stubs)
+  add_test(NAME test_goal_stop_release_ack COMMAND test_goal_stop_release_ack)
+  add_executable(test_cyclist_speed_session tests/test_cyclist_speed_session.cpp)
+  add_test(NAME test_cyclist_speed_session COMMAND test_cyclist_speed_session)
+  find_package(rostest QUIET)
+  if(rostest_FOUND)
+    # Use the real logger in the test without starting the manager or CAN.
+    configure_file(src/fault_injections/FaultInjectionManager.py
+      ${CATKIN_DEVEL_PREFIX}/${CATKIN_PACKAGE_BIN_DESTINATION}/cyclist_test_fault_logger.py COPYONLY)
+    install(FILES src/fault_injections/FaultInjectionManager.py
+      DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION} RENAME cyclist_test_fault_logger.py)
+    catkin_install_python(PROGRAMS tests/trajectory_fault_proxy_rostest.py tests/cyclist_lifecycle_rostest.py
+      DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+    install(FILES tests/trajectory_fault_proxy.test tests/cyclist_lifecycle.test
+      DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/tests)
+    add_rostest(tests/trajectory_fault_proxy.test)
+    add_rostest(tests/cyclist_lifecycle.test DEPENDENCIES vehicle_controller recorded_acceleration_fault_proxy)
+  endif()
 endif()

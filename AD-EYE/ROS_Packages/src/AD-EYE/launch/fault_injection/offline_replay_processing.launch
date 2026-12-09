@@ -1,4 +1,5 @@
 <launch>
+  <arg name="enable_trajectory_proxy" default="false"/>
   <!-- Recorded maps and sensor data replace hardware. Never include a car manager here. -->
   <arg name="enable_localization" default="false"/>
   <arg name="enable_perception" default="false"/>
@@ -58,7 +59,9 @@
   <!-- Planner outputs are for inspection only. The actuator proxies still use the bag. -->
   <group if="$(arg enable_planning)">
     <include file="$(find adeye)/launch/my_mission_planning.launch"/>
-    <include file="$(find adeye)/launch/my_motion_planning.launch"/>
+    <include file="$(find adeye)/launch/my_motion_planning.launch">
+      <arg name="enable_trajectory_proxy" value="$(arg enable_trajectory_proxy)"/>
+    </include>
   </group>
   <include file="$(find adeye)/launch/my_rviz.launch" if="$(arg enable_rviz)"/>
 </launch>

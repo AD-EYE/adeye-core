@@ -17,12 +17,16 @@ class OfflineReplayLaunchTests(unittest.TestCase):
 
     def test_no_hardware_or_automatic_feature_startup(self):
         self.assertEqual([i.get("file") for i in self.root.findall("include")],
-                         ["$(find adeye)/launch/fault_injection/offline_replay_processing.launch"])
+                         ["$(find adeye)/launch/fault_injection/cyclist_preview.launch",
+                          "$(find adeye)/launch/fault_injection/offline_replay_processing.launch"])
+        preview = self.root.find("include")
+        self.assertEqual(preview.get("if"), "$(arg enable_cyclist_preview)")
         self.assertEqual(set(self.nodes), {
             "steering_fault_proxy_recorded", "recorded_acceleration_fault_proxy",
             "sensor_fault_injection_manager", "test_configuration_monitor", "offline_points_raw_relay"})
         self.assertTrue(all(n.get("pkg") in ("adeye", "topic_tools") for n in self.nodes.values()))
         defaults = {a.get("name"): a.get("default") for a in self.root.findall("arg")}
+        self.assertEqual(defaults["enable_cyclist_preview"], "false")
         self.assertEqual(defaults["enable_processing"], "false")
         self.assertEqual(defaults["enable_rviz"], "$(arg enable_processing)")
 

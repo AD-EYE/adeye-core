@@ -1,4 +1,7 @@
 <launch>
+  <arg name="enable_cyclist_preview" default="false"/>
+  <arg name="enable_cyclist_control" default="false"/>
+  <arg name="enable_trajectory_proxy" default="false"/>
   <arg name="enable_manual_recovery" default="false"/>
   <arg name="enable_test_configuration_monitor" default="false"/>
   <arg name="test_configuration_profile" default="sensor_faults"/>
@@ -20,6 +23,9 @@
   <arg name="enable_goal_stop" default="false" />
 
   <include file="$(find adeye)/launch/manager_real_world.launch">
+    <arg name="enable_cyclist_preview" value="$(arg enable_cyclist_preview)"/>
+    <arg name="enable_cyclist_control" value="$(arg enable_cyclist_control)"/>
+    <arg name="enable_trajectory_proxy" value="$(arg enable_trajectory_proxy)"/>
     <arg name="enable_manual_recovery" value="$(arg enable_manual_recovery)"/>
     <arg name="enable_test_configuration_monitor" value="$(arg enable_test_configuration_monitor)"/>
     <arg name="test_configuration_profile" value="$(arg test_configuration_profile)"/>

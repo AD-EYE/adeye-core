@@ -1,0 +1,51 @@
+<launch>
+  <!-- Preview stays visual. Optional live trials need their own activate request. -->
+  <arg name="route_topic" default="/lane_waypoints_array"/>
+  <!-- Separate live requests only; preview Start/Pause/Reset stay visual. -->
+  <arg name="enable_vehicle_control" default="false"/>
+  <!-- -1 selects automatically only when there is exactly one route. -->
+  <arg name="route_index" default="-1"/>
+  <arg name="pose_topic" default="/current_pose"/>
+  <arg name="frame_id" default="map"/>
+  <arg name="initial_distance_m" default="5.0"/>
+  <arg name="cyclist_speed_mps" default="1.0"/>
+  <arg name="cruise_distance_m" default="5.0"/>
+  <arg name="cyclist_deceleration_mps2" default="0.5"/>
+  <arg name="route_match_tolerance_m" default="3.0"/>
+  <!-- Visual jaywalker distances on each side of the route, not road-width measurements. -->
+  <arg name="crossing_start_side_distance_m" default="3.0"/>
+  <arg name="crossing_finish_side_distance_m" default="3.0"/>
+  <!-- Speed inputs shared by preview calculations and optional live trials. -->
+  <arg name="target_speed_topic" default="/TwistS"/>
+  <arg name="measured_speed_topic" default="/current_velocity"/>
+  <arg name="response_variant" default="normal"/>
+  <arg name="response_normal_start_distance" default="3.0"/>
+  <arg name="response_adjustment" default="1.0"/>
+  <arg name="response_following_speed" default="1.0"/>
+  <arg name="response_deceleration" default="0.5"/>
+  <arg name="response_jerk" default="0.5"/>
+  <arg name="response_stopped_speed" default="0.1"/>
+  <node pkg="adeye" type="cyclist_preview_node.py" name="cyclist_preview" output="screen">
+    <param name="enable_vehicle_control" value="$(arg enable_vehicle_control)"/>
+    <param name="route_topic" value="$(arg route_topic)"/>
+    <param name="route_index" value="$(arg route_index)"/>
+    <param name="pose_topic" value="$(arg pose_topic)"/>
+    <param name="frame_id" value="$(arg frame_id)"/>
+    <param name="initial_distance_m" value="$(arg initial_distance_m)"/>
+    <param name="cyclist_speed_mps" value="$(arg cyclist_speed_mps)"/>
+    <param name="cruise_distance_m" value="$(arg cruise_distance_m)"/>
+    <param name="cyclist_deceleration_mps2" value="$(arg cyclist_deceleration_mps2)"/>
+    <param name="route_match_tolerance_m" value="$(arg route_match_tolerance_m)"/>
+    <param name="crossing_start_side_distance_m" value="$(arg crossing_start_side_distance_m)"/>
+    <param name="crossing_finish_side_distance_m" value="$(arg crossing_finish_side_distance_m)"/>
+    <param name="target_speed_topic" value="$(arg target_speed_topic)"/>
+    <param name="measured_speed_topic" value="$(arg measured_speed_topic)"/>
+    <param name="response_variant" value="$(arg response_variant)"/>
+    <param name="response_normal_start_distance" value="$(arg response_normal_start_distance)"/>
+    <param name="response_adjustment" value="$(arg response_adjustment)"/>
+    <param name="response_following_speed" value="$(arg response_following_speed)"/>
+    <param name="response_deceleration" value="$(arg response_deceleration)"/>
+    <param name="response_jerk" value="$(arg response_jerk)"/>
+    <param name="response_stopped_speed" value="$(arg response_stopped_speed)"/>
+  </node>
+</launch>

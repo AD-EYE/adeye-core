@@ -1,0 +1,82 @@
+<launch>
+  <!-- Run with rostest's separate ROS master. No CAN, manager or hardware nodes. -->
+  <group ns="cyclist_validation">
+    <remap from="TwistS" to="/cyclist_validation/target"/>
+    <remap from="/tf" to="/cyclist_validation/tf"/>
+    <remap from="/tf_static" to="/cyclist_validation/tf_static"/>
+    <remap from="/move_base_simple/goal" to="/cyclist_validation/goal"/>
+    <remap from="/vehicle_commands" to="/cyclist_validation/commands"/>
+    <remap from="/vehicle_cmd" to="/cyclist_validation/unused_vehicle_cmd"/>
+    <remap from="/switch_command" to="/cyclist_validation/channel"/>
+    <remap from="/acceleration_requested_phy" to="/cyclist_validation/output"/>
+    <remap from="/adeye/vehicle_fault_status" to="/cyclist_validation/vehicle_status"/>
+    <remap from="/adeye/physical_fault_config" to="/cyclist_validation/fault_config"/>
+    <remap from="/adeye/physical_fault_status" to="/cyclist_validation/fault_status"/>
+    <remap from="/adeye/acceleration_output_inhibit" to="/cyclist_validation/inhibit"/>
+    <remap from="/adeye/goal_stop_speed_limit" to="/cyclist_validation/goal_limit"/>
+    <remap from="/adeye/goal_stop_acceleration" to="/cyclist_validation/goal_acceleration"/>
+    <remap from="/adeye/enable_manual_recovery" to="/cyclist_validation/recovery_enabled"/>
+    <remap from="/adeye/vehicle_recovery_token" to="/cyclist_validation/recovery_token"/>
+    <remap from="/adeye/vehicle_recovery_control" to="/cyclist_validation/recovery_control"/>
+    <remap from="/adeye/vehicle_recovery_ack" to="/cyclist_validation/recovery_ack"/>
+    <remap from="/adeye/enable_fault_availability" to="/cyclist_validation/availability_enabled"/>
+    <remap from="/adeye/cyclist_control/retained" to="/cyclist_validation/retained"/>
+    <remap from="/adeye/cyclist_control/controller_request" to="/cyclist_validation/controller_request"/>
+    <remap from="/adeye/cyclist_control/controller_status" to="/cyclist_validation/controller_status"/>
+    <remap from="/adeye/cyclist_control/request" to="/cyclist_validation/live_request"/>
+    <remap from="/adeye/cyclist_control/reply" to="/cyclist_validation/live_reply"/>
+    <remap from="/adeye/cyclist_control/status" to="/cyclist_validation/live_status"/>
+    <remap from="/adeye/cyclist_control/events" to="/cyclist_validation/events"/>
+    <remap from="/adeye/cyclist_control/markers" to="/cyclist_validation/live_markers"/>
+    <remap from="/adeye/cyclist_control/reference_path" to="/cyclist_validation/live_path"/>
+    <remap from="/adeye/cyclist_control/activate" to="/cyclist_validation/live_activate"/>
+    <remap from="/adeye/cyclist_control/clear" to="/cyclist_validation/live_clear"/>
+    <remap from="/adeye/cyclist_preview/request" to="/cyclist_validation/preview_request"/>
+    <remap from="/adeye/cyclist_preview/reply" to="/cyclist_validation/preview_reply"/>
+    <remap from="/adeye/cyclist_preview/status" to="/cyclist_validation/preview_status"/>
+    <remap from="/adeye/cyclist_preview/markers" to="/cyclist_validation/preview_markers"/>
+    <remap from="/adeye/cyclist_preview/reference_path" to="/cyclist_validation/preview_path"/>
+    <remap from="/adeye/cyclist_preview/predicted_path" to="/cyclist_validation/predicted_path"/>
+    <remap from="/adeye/cyclist_preview/start" to="/cyclist_validation/preview_start"/>
+    <remap from="/adeye/cyclist_preview/pause" to="/cyclist_validation/preview_pause"/>
+    <remap from="/adeye/cyclist_preview/resume" to="/cyclist_validation/preview_resume"/>
+    <remap from="/adeye/cyclist_preview/reset" to="/cyclist_validation/preview_reset"/>
+    <remap from="/adeye/trajectory_fault_events" to="/cyclist_validation/unused_trajectory_events"/>
+    <remap from="/adeye/fault_log" to="/cyclist_validation/adeye_fault_log"/>
+    <remap from="/fault_log" to="/cyclist_validation/fault_log"/>
+    <param name="recovery_enabled" value="false"/>
+    <param name="availability_enabled" value="false"/>
+
+    <!-- Respawn is for the deliberate restart tests only, not a live-launch change. -->
+    <node pkg="adeye" type="vehicle_controller" name="controller" respawn="true" respawn_delay="0.2">
+      <param name="enable_cyclist_control" value="true"/>
+      <param name="enable_internal_acceleration_faults" value="false"/>
+      <param name="enable_goal_stop" value="true"/>
+      <param name="topic_velocity_current" value="/cyclist_validation/speed"/>
+      <param name="topic_acceleration_request" value="/cyclist_validation/nominal"/>
+      <param name="topic_steering_request" value="/cyclist_validation/unused_steering"/>
+    </node>
+    <node pkg="adeye" type="vehicle_controller" name="baseline">
+      <!-- Deliberately omit enable_cyclist_control: check its off-by-default path. -->
+      <param name="enable_internal_acceleration_faults" value="false"/>
+      <param name="topic_velocity_current" value="/cyclist_validation/speed"/>
+      <param name="topic_acceleration_request" value="/cyclist_validation/baseline_acceleration"/>
+      <param name="topic_steering_request" value="/cyclist_validation/unused_baseline_steering"/>
+    </node>
+    <node pkg="adeye" type="recorded_acceleration_fault_proxy" name="proxy">
+      <param name="input_topic" value="/cyclist_validation/nominal"/>
+      <param name="output_topic" value="/cyclist_validation/output"/>
+      <param name="enable_fault_injection" value="true"/>
+      <param name="enable_fault_timeout" value="false"/>
+      <param name="enable_goal_stop_priority" value="true"/>
+    </node>
+    <node pkg="adeye" type="cyclist_preview_node.py" name="scenario" respawn="true" respawn_delay="0.2">
+      <param name="enable_vehicle_control" value="true"/>
+      <param name="route_topic" value="/cyclist_validation/route"/>
+      <param name="pose_topic" value="/cyclist_validation/pose"/>
+      <param name="target_speed_topic" value="/cyclist_validation/target"/>
+      <param name="measured_speed_topic" value="/cyclist_validation/speed"/>
+    </node>
+    <test test-name="cyclist_lifecycle" pkg="adeye" type="cyclist_lifecycle_rostest.py" time-limit="240"/>
+  </group>
+</launch>

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Reset software only when requested. Does not clear faults stored by the car itself."""
+"""Reset ros2can software on request."""
 import errno
 import json
 import os
@@ -9,13 +9,15 @@ import time
 import uuid
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-SUPPORTED_REASONS = frozenset(["DRIVER_BRAKE_INTERVENTION", "DRIVER_ACCELERATOR_INTERVENTION", "STOP_COMMAND"])
+SUPPORTED_REASONS = frozenset(["DRIVER_BRAKE_INTERVENTION", "DRIVER_ACCELERATOR_INTERVENTION",
+                               "DRIVER_STEERING_INTERVENTION", "STOP_COMMAND"])
 CONTROL = "/adeye/vehicle_recovery_control"
 TOKEN_PARAM = "/adeye/vehicle_recovery_token"
 ACTORS = frozenset(["vicontroller", "controlswitch", "ctrlcmdrepublisher", "vehiclecontroller",
                    "steeringfaultproxylive", "steeringfaultproxyrecorded", "accelerationfaultproxylive",
                    "recordedaccelerationfaultproxy", "sensorfaultinjectionmanager", "lidarfaultinjectionmanager",
-                   "gnssfaultinjectionmanager", "physicalgoalstopmonitor"])
+                   "gnssfaultinjectionmanager", "physicalgoalstopmonitor", "trajectoryfaultproxy"])
+PROBE = "/adeye/vehicle_recovery_probe"
 REQUEST_TOPIC = "/adeye/vehicle_recovery_request"
 REPLY_TOPIC = "/adeye/vehicle_recovery_reply"
 
@@ -40,9 +42,7 @@ def validate_observations(snapshot):
         raise ValueError("A usable standstill speed reading is required")
     if snapshot.get("ad_mode_state") != 0:
         raise ValueError("Vehicle must report AD mode off (raw value 0)")
-    # These flags can remain set after a driver releases the controls. They do
-    # not approve driving, and must not prevent a requested software restart.
-    # The car's intervention handling and emergency-stop code are unchanged.
+    # Stored intervention flags are reported separately from these checks.
 
 
 def run_reset(backend):
@@ -55,7 +55,7 @@ def run_reset(backend):
     except Exception as error:
         backend.abort(str(error))
         return False, str(error)
-    return True, "ros2can restarted in INITIALIZING. Intervention readings were information only; driver intervention handling is unchanged. Set a new live goal, or restart replay deliberately, before requesting AD mode."
+    return True, "Software reset completed. ros2can restarted in INITIALIZING."
 
 
 class ManualVehicleRecovery(object):
@@ -70,6 +70,10 @@ class ManualVehicleRecovery(object):
         self.acks, self.pending_gui = {}, set()
         self.token, self.phase, self.detail = "", "idle", "Manual software reset is available on explicit request only; stored intervention flags do not prevent it"
         self.required = set()
+        self.commands_held = False
+        self.restart_required = False
+        self.failed_stage = self.last_request_error = ""
+        self.probe_token, self.probe_acks = "", set()
         self.old_pid = None
         self.old_boot = None
         # Set up roslaunch on the main thread so it can handle shutdown correctly.
@@ -82,6 +86,8 @@ class ManualVehicleRecovery(object):
         self.topic_replies = {}
         self.latest_topic_reply = None
         self.control = rospy.Publisher(CONTROL, String, queue_size=10, latch=True)
+        # A check must not replace the last hold/release message seen by a new panel.
+        self.probe_pub = rospy.Publisher(PROBE, String, queue_size=10, latch=False)
         self.status_pub = rospy.Publisher("/adeye/vehicle_recovery_operation_status", String, queue_size=1, latch=True)
         self.reply_pub = rospy.Publisher(REPLY_TOPIC, String, queue_size=10)
         self.subs = [
@@ -90,7 +96,11 @@ class ManualVehicleRecovery(object):
             rospy.Subscriber("/adeye/vehicle_recovery_gui_state", String, self.gui_state, queue_size=50),
             rospy.Subscriber(REQUEST_TOPIC, String, self.topic_request, queue_size=10)]
         self.service = rospy.Service("/adeye/recover_to_ready", SetBool, self.request)
-        self.timer = rospy.Timer(rospy.Duration(1.0), lambda event: self.publish_status())
+        # Keep status visible even when rosbag time is paused. This never starts a reset.
+        self.shutdown = threading.Event()
+        self.worker = threading.Thread(target=self.status_loop)
+        self.worker.daemon = True
+        self.worker.start()
         rospy.on_shutdown(self.close)
         self.publish_status()
 
@@ -122,6 +132,9 @@ class ManualVehicleRecovery(object):
         try:
             value = json.loads(message.data)
             with self.lock:
+                if value.get("token") == getattr(self, "probe_token", None) and value.get("phase") == "capable":
+                    self.probe_acks.add(value["component"])
+                    return
                 if value.get("token") == self.token:
                     self.acks[(value["component"], value["phase"])] = value
                     if value["phase"] == "failed":
@@ -137,16 +150,26 @@ class ManualVehicleRecovery(object):
                 blocker = ""
             except ValueError as error:
                 blocker = str(error)
+            restart_required = getattr(self, "restart_required", False)
+            if restart_required:
+                blocker = "Restart the manager: the previous reset stopped after ros2can restart began"
             status = {"phase": self.phase, "detail": self.detail, "token": self.token,
-                      "held": bool(self.token and self.phase != "complete"),
+                      "held": getattr(self, "commands_held", bool(self.token and self.phase != "complete")),
+                      "restart_required": restart_required,
+                      "failed_stage": getattr(self, "failed_stage", ""),
+                      "last_request_error": getattr(self, "last_request_error", ""),
+                      "can_request": not blocker and self.phase in ("idle", "complete", "failed"),
                       "enabled": True, "automatic_recovery": False,
                       "requires_operator_confirmation": True,
                       "intervention_flags_informational_only": True,
                       "intervention_flags": {name: (self.snapshot or {}).get(name) for name in
                                              ["brake_interrupt", "accelerator_interrupt", "steering_interrupt"]},
-                      "waiting_for_cleanup": sorted(name for name in self.required if (name, "prepared") not in self.acks) if self.phase == "preparing" else [],
+                      "waiting_for_cleanup": (sorted(self.required - self.probe_acks) if self.phase == "checking" else
+                                              sorted(name for name in self.required if (name, "prepared") not in self.acks) if self.phase == "preparing" else []),
                       "can_sample_freshness_verified": False,
                       "vehicle_state": snapshot.get("state"), "vehicle_reason": snapshot.get("reason"),
+                      "fault_entry_reason": snapshot.get("fault_entry_reason"),
+                      "supported_reasons": sorted(SUPPORTED_REASONS),
                       "speed_mps": snapshot.get("speed_mps"), "ad_mode_state": snapshot.get("ad_mode_state"),
                       "request_blocker": blocker,
                       "request_session": getattr(self, "request_session", None),
@@ -158,6 +181,7 @@ class ManualVehicleRecovery(object):
     def topic_request(self, message):
         """Accept one explicit GUI request; never repeat a restart on replay."""
         try:
+            if getattr(message, "_connection_header", {}).get("latching") == "1": return
             value = json.loads(message.data)
             if not isinstance(value, dict) or value.get("schema_version") != 1 or value.get("data") is not True: return
             request_id = value.get("request_id")
@@ -215,17 +239,49 @@ class ManualVehicleRecovery(object):
                 if predicate():
                     return
             if action and clock() >= next_send:
-                self.send(action)
+                if action == "CHECK":
+                    self.probe_pub.publish(self.String(data="CHECK:" + self.probe_token))
+                else:
+                    self.send(action)
                 next_send = clock() + 0.25
             event.wait(0.05)
-        missing = sorted(name for name in self.required if (name, "prepared") not in self.acks) if self.phase == "preparing" else []
+        missing = (sorted(self.required - self.probe_acks) if self.phase == "checking" else
+                   sorted(name for name in self.required if (name, "prepared") not in self.acks) if self.phase == "preparing" else [])
         raise RuntimeError("Manual recovery step was not confirmed: " + self.phase + ("; missing: " + ", ".join(missing) if missing else ""))
+
+    def preflight(self, publishers, subscribers, nodes):
+        """Check support without holding commands, cancelling tests or touching CAN."""
+        required = {node for node in nodes if node.rsplit("/", 1)[-1].replace("_", "").lower() in ACTORS}
+        guarded = {"/steering_requested_phy", "/acceleration_requested_phy",
+                   "/nominal/steering_requested_phy", "/nominal/acceleration_requested_phy",
+                   "/TwistS", "/old_steering_requested_phy",
+                   "/adeye/goal_stop_speed_limit", "/adeye/goal_stop_acceleration"}
+        for topic, producers in publishers:
+            if topic in guarded:
+                required.update(producers)
+        required.add("/vi_controller")
+        listeners = {node for topic, consumers in subscribers if topic == PROBE for node in consumers}
+        unsupported = required - listeners
+        if unsupported:
+            raise RuntimeError("Cleanup support is missing for: " + ", ".join(sorted(unsupported)) +
+                               ". Stop/remove this publisher or update it before recovery. No new command hold was applied.")
+        with self.lock:
+            self.required = required | self.pending_gui
+            self.probe_token, self.probe_acks = uuid.uuid4().hex, set()
+            self.failed_ack = False
+        self.stage("checking", "Checking cleanup support; commands and tests are unchanged")
+        try:
+            self.wait(lambda: self.required.issubset(self.probe_acks), "CHECK")
+        except Exception as error:
+            raise RuntimeError(str(error) + ". No new command hold was applied. Reconnect/cancel pending delayed-test panels if listed.")
 
     def request(self, request):
         if not self.operation_lock.acquire(False):
             return self.Response(success=False, message="A manual reset is already in progress")
         try:
             with self.lock:
+                if getattr(self, "restart_required", False):
+                    raise ValueError("Restart the manager: this interrupted reset cannot safely continue from the button")
                 validate_reset(self.snapshot, request.data)
                 self.old_boot = self.snapshot["boot_id"]
             # Restart only ros2can on this computer, never a process on another computer.
@@ -270,30 +326,32 @@ class ManualVehicleRecovery(object):
             except ImportError:
                 from pipes import quote
             self.restart_args = " ".join(quote(arg) for arg in arguments[1:] if not arg.startswith(("__name:=", "__log:=")))
-            nodes = rosnode.get_node_names()
-            self.required = {node for node in nodes if node.rsplit("/", 1)[-1].replace("_", "").lower() in ACTORS}
-            # Also check command-sending nodes with unfamiliar names.
-            # Keep the reset on hold if a node cannot confirm that its old commands were cleared.
-            guarded_topics = {"/steering_requested_phy", "/acceleration_requested_phy",
-                              "/nominal/steering_requested_phy", "/nominal/acceleration_requested_phy",
-                              "/TwistS", "/old_steering_requested_phy",
-                              "/adeye/goal_stop_speed_limit", "/adeye/goal_stop_acceleration"}
-            publishers, _, _ = master.getSystemState()
-            for topic, producers in publishers:
-                if topic in guarded_topics:
-                    self.required.update(producers)
-            self.required.add("/vi_controller")
+            publishers, subscribers, _ = master.getSystemState()
+            self.preflight(publishers, subscribers, rosnode.get_node_names())
             with self.lock:
+                # Recheck the car after waiting for panels. Do not approve from the earlier reading.
+                validate_reset(self.snapshot, request.data)
+                if self.snapshot["boot_id"] != self.old_boot:
+                    raise RuntimeError("ros2can changed during the checks; request recovery again after checking its state")
+                if not self.pending_gui.issubset(self.probe_acks):
+                    raise RuntimeError("A new pending GUI test appeared during the checks. Cancel it or request recovery again. No new command hold was applied.")
                 self.required.update(self.pending_gui)
                 self.acks = {}
                 self.failed_ack = False
                 self.token = uuid.uuid4().hex
+                self.last_request_error = self.failed_stage = ""
             self.rospy.set_param(TOKEN_PARAM, self.token)
+            self.commands_held = True
             success, detail = run_reset(self)
             if success:
                 self.stage("complete", detail)
             return self.Response(success=success, message=detail)
         except Exception as error:
+            self.last_request_error = str(error)
+            if self.phase == "checking":
+                self.stage("failed" if getattr(self, "commands_held", False) else "idle", str(error))
+            else:
+                self.publish_status()
             return self.Response(success=False, message=str(error))
         finally:
             self.operation_lock.release()
@@ -347,13 +405,32 @@ class ManualVehicleRecovery(object):
         components = {name for name in self.required if not name.startswith("gui-")}
         self.wait(lambda: all((name, "released") in self.acks for name in components), "RELEASE")
         self.rospy.set_param(TOKEN_PARAM, "")
+        self.commands_held = False
 
     def abort(self, detail):
-        self.send("PREPARE")
-        self.send("ABORT")
-        self.stage("failed", "Reset failed; command hold remains active. " + detail)
+        self.failed_stage = self.phase
+        self.restart_required = self.failed_stage in ("restarting", "initializing", "releasing")
+        failures = []
+        for action in ("PREPARE", "ABORT"):
+            try:
+                self.send(action)
+            except Exception as error:
+                failures.append(str(error))
+        if failures:
+            self.restart_required = True
+            detail += ". Hold messages could not be confirmed: " + "; ".join(failures)
+        next_step = " Manager restart required." if self.restart_required else ""
+        self.stage("failed", "Reset failed; command hold remains active. " + detail + next_step)
+
+    def status_loop(self):
+        while not self.shutdown.wait(1.0):
+            try:
+                self.publish_status()
+            except Exception as error:
+                self.rospy.logwarn("Recovery status could not be published: %s", error)
 
     def close(self):
+        self.shutdown.set()
         if self.launcher is not None:
             self.launcher.stop()
 

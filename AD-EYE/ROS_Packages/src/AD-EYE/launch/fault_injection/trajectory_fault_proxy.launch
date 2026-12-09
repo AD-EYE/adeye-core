@@ -1,0 +1,6 @@
+<launch>
+  <node pkg="adeye" type="trajectory_fault_proxy.py" name="trajectory_fault_proxy" output="screen">
+    <param name="input_topic" value="/nominal/final_waypoints"/>
+    <param name="output_topic" value="/final_waypoints"/>
+  </node>
+</launch>

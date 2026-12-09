@@ -1,0 +1,21 @@
+<launch>
+  <!-- This test uses its own topics and saved flag. It never starts CAN. -->
+  <group ns="trajectory_validation">
+    <param name="active_marker" value="false"/>
+    <node pkg="adeye" type="trajectory_fault_proxy.py" name="proxy" output="screen">
+      <param name="active_marker_param" value="/trajectory_validation/active_marker"/>
+      <param name="input_topic" value="/trajectory_validation/nominal"/>
+      <param name="output_topic" value="/trajectory_validation/output"/>
+      <remap from="/current_pose" to="/trajectory_validation/pose"/>
+      <remap from="/adeye/vehicle_fault_status" to="/trajectory_validation/vehicle_status"/>
+      <remap from="/move_base_simple/goal" to="/trajectory_validation/goal"/>
+      <remap from="/adeye/trajectory_fault_request" to="/trajectory_validation/request"/>
+      <remap from="/adeye/trajectory_fault_status" to="/trajectory_validation/status"/>
+      <remap from="/adeye/trajectory_fault_reply" to="/trajectory_validation/reply"/>
+      <remap from="/adeye/trajectory_fault_events" to="/trajectory_validation/events"/>
+      <remap from="/adeye/trajectory_fault/original_path" to="/trajectory_validation/original_path"/>
+      <remap from="/adeye/trajectory_fault/output_path" to="/trajectory_validation/output_path"/>
+    </node>
+    <test test-name="trajectory_lifecycle" pkg="adeye" type="trajectory_fault_proxy_rostest.py" time-limit="60"/>
+  </group>
+</launch>

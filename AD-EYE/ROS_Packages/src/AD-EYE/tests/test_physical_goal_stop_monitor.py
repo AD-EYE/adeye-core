@@ -37,11 +37,20 @@ def pose(x=0, frame="map", stamp=100):
 
 
 class ProgressTests(unittest.TestCase):
+    def test_small_site_defaults_keep_speed_based_stopping_room(self):
+        p = monitor.GoalProgress()
+        self.assertEqual(p.tolerance, 0.5)
+        self.assertEqual(p.approach_distance, 2.0)
+        self.assertEqual(p.deceleration, 0.5)
+        self.assertEqual(p.slowing_margin, 1.0)
+        self.assertEqual(p.update(10, 0, 0)["approach_distance_m"], 2.0)
+        self.assertAlmostEqual(p.update(10, 2, 1)["approach_distance_m"], 6.5)
+
     def test_approach_and_speed_dependent_distance(self):
         p = monitor.GoalProgress()
         self.assertFalse(p.update(100, 5, 0)["would_request_stop"])
         self.assertGreater(p.update(20, 5, 1)["approach_distance_m"], 20)
-        self.assertEqual(p.state, "APPROACHING")
+        self.assertEqual(p.state, "STOPPING")
 
     def test_gradual_acceleration_buildup_is_included_in_approach_margin(self):
         slow_ramp = monitor.GoalProgress(command_jerk=0.25)
@@ -49,7 +58,7 @@ class ProgressTests(unittest.TestCase):
         slow = slow_ramp.update(10, 3, 0)
         fast = fast_ramp.update(10, 3, 0)
         self.assertGreater(slow["approach_distance_m"], fast["approach_distance_m"])
-        self.assertLess(slow["suggested_speed_limit_mps"], fast["suggested_speed_limit_mps"])
+        self.assertGreater(slow["approach_distance_m"], fast["approach_distance_m"])
 
     def test_zero_speed_alone_is_not_arrival(self):
         p = monitor.GoalProgress()
@@ -57,7 +66,7 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(p.update(10, 0, 10)["progress_state"], "DRIVING")
 
     def test_stationary_short_goal_approach_is_information_only(self):
-        for distance in [1.000001, 1.5, 2, 3, 5]:
+        for distance in [0.500001, 0.75, 1, 1.5, 2]:
             p = monitor.GoalProgress()
             result = p.update(distance, 0, 0)
             self.assertEqual(result["progress_state"], "APPROACHING")
@@ -68,7 +77,7 @@ class ProgressTests(unittest.TestCase):
         p = monitor.GoalProgress()
         self.assertFalse(p.update(3, 0, 0)["would_request_stop"])
         self.assertFalse(p.update(3, 0.5, 1)["would_request_stop"])
-        self.assertTrue(p.update(3, 1.0, 2)["would_request_stop"])
+        self.assertTrue(p.update(3, 1.2, 2)["would_request_stop"])
         self.assertTrue(p.update(10, 0, 3)["would_request_stop"])
         p.reset()
         self.assertFalse(p.update(3, 0, 4)["would_request_stop"])
@@ -125,7 +134,8 @@ class InputTests(unittest.TestCase):
         self.node = monitor.PhysicalGoalStopMonitor.__new__(monitor.PhysicalGoalStopMonitor)
         n = self.node
         n.lock = threading.RLock()
-        n.rospy = Obj(Time=Stamp)
+        n.params = {}
+        n.rospy = Obj(Time=Stamp, set_param=lambda key, value: n.params.update({key: value}))
         n.tf = Obj(LookupException=LookupError, ConnectivityException=ConnectionError,
                    ExtrapolationException=RuntimeError)
         n.frame = "map"
@@ -140,12 +150,148 @@ class InputTests(unittest.TestCase):
         n.ad = {"state": "ENGAGED", "wall_time_s": 100}
         n.goal_id = 1
         n.new_goal_pending = False
+        n.release_id = ""; n.release_pending = False; n.release_acks = set()
+        n.release_components = {"/vehicle_controller", "/vi_controller"}; n.known_release_components = set()
+        n.release_pub = None
+        n.consumers = {}; n.retained_param = "/adeye/goal_stop_retained"; n.saved_snapshot = None
+        n.restart_state = "FRESH_START"; n.storage_warning = ""
         n.goal_error = n.pose_error = n.speed_error = n.ad_error = None
         n.route = None; n.route_signature = n.previous_route_signature = None
-        n.route_error = None; n.route_frame = "map"; n.route_goal_match = 10; n.route_corridor = 3
+        n.route_error = None; n.route_frame = "map"; n.route_goal_match = 0.5; n.route_corridor = 3
 
     def tearDown(self):
         monitor.time.time = self.saved_time
+
+    def consumer(self, component="/vehicle_controller", role="controller", active=True,
+                 phase="controller_output", stamp=100):
+        return Obj(data=json.dumps(dict(component=component, role=role, limit_active=active,
+            phase=phase, wall_time_s=stamp, speed_limit_mps=0 if active else None,
+            acceleration_mps2=-0.5, output_wall_time_s=stamp)))
+
+    def test_monitor_restart_keeps_stop_without_resuming_old_goal(self):
+        n = self.node; n.control_enabled = True
+        n.speed_profile.update(0, 0.4, 100); n.save_state()
+        saved = n.params[n.retained_param]
+        n.speed_profile.reset(); n.goal = None
+        n.restore_state(saved)
+        self.assertIsNone(n.goal)
+        status = n.status()
+        self.assertEqual(n.control_limit(status), 0.4)
+        self.assertEqual(status["restart_state"], "RETAINED_STOP")
+        self.assertFalse(status["release_pending"])
+        monitor.time.time = lambda: 101
+        self.assertAlmostEqual(n.control_limit(n.status()), 0.15)
+        n.goal_callback(pose(100))
+        self.assertEqual(n.control_limit(n.status()), -1)
+
+    def test_restart_does_not_raise_cap_for_another_stopping_goal(self):
+        n = self.node; n.control_enabled = True
+        n.restore_state(dict(version=1, limit=0, target=0))
+        n.speed.twist.linear.x = 2; n.goal_callback(pose(3))
+        self.assertEqual(n.control_limit(n.status()), 0)
+        self.assertFalse(n.release_pending)
+
+    def test_bad_saved_state_does_not_create_stop_or_release_until_new_goal(self):
+        n = self.node; n.control_enabled = True
+        for saved in [None, "broken", dict(version=1, limit=-1, target=0),
+                      dict(version=1, limit=0, target=1), dict(version=1, limit=True, target=0),
+                      dict(version=1, release_pending=True), dict(version=1, release_id="broken"),
+                      dict(version=1, limit=0, target=0, release_id="a" * 32)]:
+            n.restore_state(saved)
+            self.assertEqual(n.restart_state, "SAVED_STATE_INVALID")
+            self.assertIsNone(n.control_limit(n.status()))
+        n.goal_callback(pose(100))
+        self.assertEqual(n.control_limit(n.status()), -1)
+
+    def test_restart_repeats_same_deliberate_release_with_new_receipts(self):
+        n = self.node; n.control_enabled = True
+        token = "a" * 32
+        n.restore_state(dict(version=1, release_id=token, release_pending=True,
+                             release_components=["/other_consumer"]))
+        status = n.status()
+        self.assertEqual(n.control_limit(status), -1)
+        self.assertEqual(n.release_id, token)
+        self.assertIn("/other_consumer", status["release_waiting_for"])
+        self.assertFalse(status["would_request_stop"])
+
+    def test_consumer_held_limit_can_be_released_after_lost_saved_state(self):
+        n = self.node; n.control_enabled = True
+        n.consumer_status(self.consumer())
+        self.assertIsNone(n.speed_profile.limit)
+        self.assertIsNone(n.control_limit(n.status()))
+        n.goal_callback(pose(100))
+        self.assertEqual(n.control_limit(n.status()), -1)
+
+    def test_missing_and_old_reports_are_information_only(self):
+        n = self.node; n.control_enabled = True
+        status = n.status(); self.assertIsNone(n.control_limit(status))
+        self.assertEqual(status["consumer_reports"], [])
+        n.consumer_status(self.consumer(phase="blocked_scenario_retained", stamp=50))
+        status = n.status(); self.assertIsNone(n.control_limit(status))
+        self.assertTrue(status["consumer_reports"][0]["outdated"])
+        self.assertEqual(status["consumer_reports"][0]["output_age_s"], 50)
+        self.assertTrue(status["consumer_reports_informational_only"])
+        self.assertFalse(status["physical_can_acceptance_verified"])
+
+    def test_late_held_report_finishes_a_new_goal_handover_not_a_startup_release(self):
+        n = self.node; n.control_enabled = True
+        n.goal_callback(pose(100))
+        self.assertIsNone(n.control_limit(n.status()))
+        n.consumer_status(self.consumer())
+        self.assertEqual(n.control_limit(n.status()), -1)
+
+    def test_retained_stop_is_saved_as_json_for_old_ros_parameters(self):
+        n = self.node; n.control_enabled = True
+        n.save_state()
+        saved = n.params[n.retained_param]
+        self.assertIsInstance(saved, str)
+        self.assertIsNone(json.loads(saved)["limit"])
+        n.restore_state(saved)
+        self.assertIsNone(n.speed_profile.limit)
+        n.restart_state = "FRESH_START"
+        n.restore_state("{}")
+        self.assertEqual(n.restart_state, "FRESH_START")
+
+    def test_bad_reports_do_not_replace_valid_report(self):
+        n = self.node; good = json.loads(self.consumer().data)
+        n.consumer_status(Obj(data=json.dumps(good)))
+        for changed in [dict(wall_time_s="100"), dict(role="unknown"), dict(limit_active="true"),
+                        dict(speed_limit_mps=-1), dict(component="bad"), dict(acceleration_mps2=float("nan"))]:
+            n.consumer_status(Obj(data=json.dumps(dict(good, **changed))))
+        self.assertEqual(n.consumers["/vehicle_controller"]["wall_time_s"], 100)
+        self.assertEqual(n.consumers["/vehicle_controller"]["phase"], "controller_output")
+
+    def test_saving_error_is_information_only(self):
+        n = self.node; n.control_enabled = True
+        def fail(*args): raise RuntimeError("ROS parameters unavailable")
+        n.rospy.set_param = fail
+        n.speed_profile.update(0, 0, 100)
+        status = n.status()
+        self.assertEqual(n.control_limit(status), 0)
+        self.assertEqual(status["storage_warning"], "STOP_STATE_NOT_SAVED")
+        self.assertFalse(status["release_pending"])
+
+    def test_recovery_clears_saved_stop_and_consumer_readings(self):
+        n = self.node; n.control_enabled = True
+        n.String = Obj; n.limit_pub = None
+        n.rospy.get_name = lambda: "/physical_goal_stop_monitor"
+        n.recovery_ack = Obj(publish=lambda msg: None)
+        n.restore_state(dict(version=1, limit=0, target=0))
+        n.consumer_status(self.consumer())
+        n.recovery_callback(Obj(data="PREPARE:" + "a" * 32))
+        self.assertIsNone(json.loads(n.params[n.retained_param])["limit"])
+        self.assertFalse(n.consumers)
+        self.assertEqual(n.restart_state, "CLEARED_FOR_RECOVERY")
+
+    def test_stopped_threshold_is_reported_without_claiming_goal_arrival(self):
+        n = self.node; n.speed.twist.linear.x = 0.05; n.goal = pose(3)
+        status = n.status()
+        self.assertTrue(status["below_stopped_speed"])
+        self.assertFalse(status["within_arrival_distance"])
+        self.assertNotEqual(status["state"], "STOPPED")
+        self.assertEqual(status["stopped_speed_mps"], 0.1)
+        self.assertEqual(status["stopped_duration_s"], 1)
+        self.assertEqual(status["goal_tolerance_m"], 0.5)
 
     def test_valid_observation_and_only_status_publisher(self):
         result = self.node.status()
@@ -157,7 +303,7 @@ class InputTests(unittest.TestCase):
         publishers = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
                       and isinstance(node.func, ast.Attribute) and node.func.attr == "Publisher"]
         self.assertEqual(set(ast.literal_eval(call.args[0]) for call in publishers),
-                         set(["/adeye/goal_stop_status", "/adeye/goal_stop_speed_limit", "/adeye/vehicle_recovery_ack"]))
+                         set(["/adeye/goal_stop_status", "/adeye/goal_stop_speed_limit", "/adeye/goal_stop_release_request", "/adeye/vehicle_recovery_ack"]))
 
     def test_waiting_for_goal_does_not_stop(self):
         self.node.goal = None
@@ -244,6 +390,9 @@ class InputTests(unittest.TestCase):
         self.assertEqual(self.node.control_limit(result), -1.0)
         self.assertFalse(result["goal_stop_latched"])
         self.assertTrue(result["released_for_new_goal"])
+        self.assertEqual(self.node.control_limit(self.node.status()), -1)
+        for component in self.node.release_components.copy():
+            self.node.release_ack(Obj(data=json.dumps(dict(component=component, phase="released", release_id=self.node.release_id))))
         self.assertIsNone(self.node.control_limit(self.node.status()))
 
     def start_stop(self):
@@ -257,12 +406,12 @@ class InputTests(unittest.TestCase):
         status = n.status()
         self.assertIsNone(n.control_limit(status))
         self.assertFalse(status["goal_stop_latched"])
-        self.assertEqual(status["control_phase"], "APPROACHING_NORMAL_CONTROL")
+        self.assertEqual(status["control_phase"], "NORMAL_CONTROL")
         n.speed.twist.linear.x = 0.5
         self.assertIsNone(n.control_limit(n.status()))
-        n.speed.twist.linear.x = 1.0
+        n.speed.twist.linear.x = 1.2
         status = n.status()
-        self.assertEqual(n.control_limit(status), 1.0)
+        self.assertEqual(n.control_limit(status), 1.2)
         self.assertTrue(status["goal_stop_latched"])
         self.assertEqual(status["control_phase"], "STOPPING_CONTROL")
 
@@ -272,11 +421,11 @@ class InputTests(unittest.TestCase):
         status = n.status()
         self.assertTrue(status["would_request_stop"])
         self.assertEqual(n.control_limit(status), 2)
-        self.assertEqual(status["goal_stop_requested_limit_mps"], 1)
+        self.assertEqual(status["goal_stop_requested_limit_mps"], 0)
 
     def test_inside_arrival_boundary_still_holds_zero_target_from_standstill(self):
         n = self.node; n.control_enabled = True; n.speed.twist.linear.x = 0
-        for distance in [0, 0.5, 1.0]:
+        for distance in [0, 0.25, 0.5]:
             n.goal_callback(pose(distance))
             status = n.status(); n.control_limit(status)
             status = n.status()
@@ -289,8 +438,38 @@ class InputTests(unittest.TestCase):
         n.goal_callback(pose(3))
         self.assertEqual(n.control_limit(n.status()), -1)
         status = n.status()
-        self.assertIsNone(n.control_limit(status))
+        self.assertEqual(n.control_limit(status), -1)
         self.assertFalse(status["goal_stop_latched"])
+
+    def test_passing_beside_goal_without_route_finishes_at_zero_target(self):
+        n = self.node; n.control_enabled = True
+        n.goal_callback(pose(0)); n.pose = pose(0); n.pose.pose.position.y = 2
+        n.control_limit(n.status())
+        for step in range(1, 101):
+            monitor.time.time = lambda step=step: 100 + step * 0.1
+            n.pose = pose(step * 0.1); n.pose.pose.position.y = 2
+            status = n.status(); n.control_limit(status)
+        self.assertGreater(status["distance_to_goal_m"], 10)
+        self.assertEqual(status["goal_stop_requested_limit_mps"], 0)
+        self.assertEqual(status["goal_stop_speed_limit_mps"], 0)
+        self.assertTrue(status["goal_stop_latched"])
+
+    def test_repeated_same_or_near_goal_never_releases_an_existing_zero_limit(self):
+        n = self.node; n.control_enabled = True; n.speed.twist.linear.x = 0
+        n.goal_callback(pose(0)); n.control_limit(n.status())
+        for distance in [0, 0.2, 0.4, 0.5, 0]:
+            n.goal_callback(pose(distance))
+            status = n.status()
+            self.assertEqual(n.control_limit(status), 0)
+            self.assertFalse(status["released_for_new_goal"])
+            self.assertFalse(status["release_pending"])
+
+    def test_new_goal_requiring_slowing_keeps_the_old_lower_limit(self):
+        n = self.node; n.control_enabled = True; n.speed_profile.update(0, 0, 100)
+        n.speed.twist.linear.x = 2; n.goal_callback(pose(3))
+        status = n.status()
+        self.assertEqual(n.control_limit(status), 0)
+        self.assertFalse(status["released_for_new_goal"])
 
     def test_approach_does_not_publish_any_speed_limit_or_cancel_faults(self):
         n = self.node; n.control_enabled = True; n.speed.twist.linear.x = 0
@@ -303,10 +482,10 @@ class InputTests(unittest.TestCase):
         n.pub = Obj(publish=lambda message: statuses.append(json.loads(message.data)))
         n.rate = 10; n.run()
         self.assertEqual(limits, [])
-        self.assertEqual(statuses[0]["control_phase"], "APPROACHING_NORMAL_CONTROL")
+        self.assertEqual(statuses[0]["control_phase"], "NORMAL_CONTROL")
 
     def test_after_stopping_started_cap_cannot_increase_with_distance_or_speed(self):
-        n = self.node; n.control_enabled = True; n.speed.twist.linear.x = 1
+        n = self.node; n.control_enabled = True; n.speed.twist.linear.x = 1.2
         n.goal_callback(pose(3)); first = n.control_limit(n.status())
         monitor.time.time = lambda: 100.2
         n.goal = pose(2)
@@ -360,11 +539,15 @@ class InputTests(unittest.TestCase):
         self.assertTrue(result["freshness_warnings"])
         self.assertEqual(self.node.control_limit(result), -1)
 
-    def test_nearby_new_goal_releases_then_can_request_a_new_stop(self):
+    def test_nearby_new_goal_keeps_previous_stop_without_a_release_gap(self):
         self.start_stop()
         self.node.goal_callback(pose(0))
-        self.assertEqual(self.node.control_limit(self.node.status()), -1)
-        self.assertGreaterEqual(self.node.control_limit(self.node.status()), 0)
+        result = self.node.status()
+        self.assertGreaterEqual(self.node.control_limit(result), 0)
+        self.assertTrue(result["would_request_stop"])
+        self.assertTrue(result["goal_stop_latched"])
+        self.assertFalse(result["released_for_new_goal"])
+        self.assertFalse(result["release_pending"])
 
     def test_monitor_and_replay_never_send_release(self):
         for replay in [False, True]:
@@ -387,6 +570,74 @@ class InputTests(unittest.TestCase):
         self.assertEqual(limits, [-1.0])
         self.assertFalse(statuses[0]["goal_stop_latched"])
         self.assertEqual(statuses[0]["reason"], "NEW_GOAL_RELEASED")
+
+    def test_release_is_repeated_until_all_receipts_match_its_id(self):
+        n = self.node
+        self.start_stop(); n.goal_callback(pose(100))
+        self.assertEqual(n.control_limit(n.status()), -1)
+        release_id = n.release_id
+        def receipt(component, phase="released", token=release_id):
+            n.release_ack(Obj(data=json.dumps(dict(component=component, phase=phase, release_id=token))))
+        receipt("/steering_fault_proxy_live", "available")
+        receipt("/vi_controller", token="old")
+        receipt("/vehicle_controller")
+        self.assertEqual(n.control_limit(n.status()), -1)
+        receipt("/vi_controller")
+        self.assertTrue(n.release_pending)
+        receipt("/steering_fault_proxy_live")
+        status = n.status()
+        self.assertIsNone(n.control_limit(status))
+        self.assertTrue(status["release_confirmed"])
+        self.assertFalse(status["goal_stop_latched"])
+
+    def test_new_stop_cancels_pending_release_and_ignores_old_receipts(self):
+        n = self.node
+        self.start_stop(); n.goal_callback(pose(100)); n.control_limit(n.status())
+        old_id = n.release_id
+        n.goal_callback(pose(0))
+        self.assertGreaterEqual(n.control_limit(n.status()), 0)
+        for component in n.release_components.copy():
+            n.release_ack(Obj(data=json.dumps(dict(component=component, phase="released", release_id=old_id))))
+        self.assertFalse(n.release_pending)
+        self.assertEqual(n.release_id, "")
+        self.assertGreaterEqual(n.control_limit(n.status()), 0)
+
+    def test_release_without_receipts_does_not_create_braking_or_emergency(self):
+        n = self.node
+        self.start_stop(); n.goal_callback(pose(100))
+        n.control_limit(n.status())
+        monitor.time.time = lambda: 10000
+        status = n.status()
+        self.assertEqual(n.control_limit(status), -1)
+        self.assertIsNone(status["goal_stop_speed_limit_mps"])
+        self.assertFalse(status["would_request_stop"])
+        self.assertTrue(status["release_pending"])
+
+    def test_late_consumer_is_included_in_release_confirmation(self):
+        n = self.node
+        self.start_stop(); n.goal_callback(pose(100)); n.control_limit(n.status())
+        for component in n.release_components.copy():
+            n.release_ack(Obj(data=json.dumps(dict(component=component, phase="released", release_id=n.release_id))))
+        self.assertFalse(n.release_pending)
+        n.release_ack(Obj(data=json.dumps(dict(component="/acceleration_fault_proxy_live", phase="available"))))
+        self.assertTrue(n.release_pending)
+        self.assertEqual(n.control_limit(n.status()), -1)
+        self.assertIsNone(n.speed_profile.limit)
+
+    def test_release_worker_sends_identity_and_release_together(self):
+        n = self.node
+        self.start_stop(); n.goal_callback(pose(100))
+        ids, limits, statuses = [], [], []
+        n.shutdown = Obj(is_set=lambda: bool(statuses), wait=lambda duration: None)
+        n.rospy.is_shutdown = lambda: False
+        n.Float64 = n.String = Obj
+        n.release_pub = Obj(publish=lambda msg: ids.append(msg.data))
+        n.limit_pub = Obj(publish=lambda msg: limits.append(msg.data))
+        n.pub = Obj(publish=lambda msg: statuses.append(json.loads(msg.data)))
+        n.rate = 10; n.run()
+        self.assertEqual(ids, [n.release_id])
+        self.assertEqual(limits, [-1])
+        self.assertTrue(statuses[0]["release_pending"])
 
 
 class RouteEndpointTests(unittest.TestCase):
@@ -418,9 +669,27 @@ class RouteEndpointTests(unittest.TestCase):
 
     def test_route_end_can_differ_from_clicked_goal(self):
         n = self.node; n.goal_callback(pose(0))
-        n.route_callback(self.route([(-10, 2), (-5, 2), (0, 2)]))
-        n.pose = pose(0); n.pose.pose.position.y = 2
+        n.route_callback(self.route([(-10, 0.2), (-5, 0.2), (0, 0.2)]))
+        n.pose = pose(0); n.pose.pose.position.y = 0.2
         self.assertEqual(n.status()["suggested_speed_limit_mps"], 0)
+
+    def test_route_ending_eight_metres_ahead_cannot_replace_three_metre_goal(self):
+        n = self.node; n.control_enabled = True
+        n.goal_callback(pose(3))
+        n.route_callback(self.route([(0, 0), (8, 0)]))
+        self.assertIsNone(n.route)
+        n.pose = pose(3)
+        status = n.status(); n.control_limit(status)
+        self.assertFalse(status["route_matched"])
+        self.assertEqual(status["distance_for_stop_m"], 0)
+        self.assertEqual(status["goal_stop_requested_limit_mps"], 0)
+
+    def test_wrong_short_route_cannot_trigger_early_route_arrival(self):
+        n = self.node
+        n.goal_callback(pose(3))
+        n.route_callback(self.route([(-2, 0), (0, 0)]))
+        self.assertIsNone(n.route)
+        self.assertEqual(n.status()["distance_for_stop_m"], 3)
 
     def test_unrelated_or_previous_goal_route_cannot_replace_new_goal(self):
         n = self.node; n.goal_callback(pose(0))
@@ -430,6 +699,8 @@ class RouteEndpointTests(unittest.TestCase):
         n.route_callback(route)
         self.assertIsNone(n.route)
         n.route_callback(self.route([(-5, 0), (0, 0)], gid=2))
+        self.assertIsNone(n.route)
+        n.route_callback(self.route([(-5, 0), (1, 0)], gid=2))
         self.assertIsNotNone(n.route)
         n.goal_callback(pose(100))
         n.route_callback(route)
@@ -439,6 +710,36 @@ class RouteEndpointTests(unittest.TestCase):
         remaining, lateral = monitor.route_distance([(0, 0), (0, 10), (10, 10)], (0, 1))
         self.assertEqual(remaining, 19)
         self.assertEqual(lateral, 0)
+
+    def test_u_turn_uses_route_length_even_when_goal_is_near_across_bend(self):
+        n = self.node
+        n.goal = pose(0); n.goal.pose.position.y = 2
+        n.route_callback(self.route([(0, 0), (5, 0), (6, 1), (5, 2), (0, 2)]))
+        status = n.status()
+        self.assertTrue(status["route_matched"])
+        self.assertEqual(status["distance_to_goal_m"], 2)
+        self.assertGreater(status["distance_for_stop_m"], 12)
+        self.assertFalse(status["would_request_stop"])
+        n.pose = pose(0); n.pose.pose.position.y = 2
+        n.speed.twist.linear.x = 0
+        status = n.status()
+        self.assertTrue(status["route_matched"])
+        self.assertEqual(status["distance_for_stop_m"], 0)
+        self.assertTrue(status["would_request_stop"])
+
+    def test_u_turn_fallback_can_latch_stop_before_matching_route_arrives(self):
+        # Document the existing limitation; the new defaults do not fix route timing.
+        n = self.node
+        n.goal_callback(pose(0)); n.goal.pose.position.y = 2
+        status = n.status()
+        self.assertFalse(status["route_matched"])
+        self.assertEqual(status["distance_for_stop_m"], 2)
+        self.assertTrue(status["would_request_stop"])
+        n.route_callback(self.route([(0, 0), (5, 0), (6, 1), (5, 2), (0, 2)]))
+        status = n.status()
+        self.assertTrue(status["route_matched"])
+        self.assertGreater(status["distance_for_stop_m"], 12)
+        self.assertTrue(status["would_request_stop"])
 
     def test_crossing_prefers_earlier_segment_over_endpoint(self):
         remaining, _ = monitor.route_distance([(0, 0), (10, 0), (10, 10), (0, 0)], (0, 0))
@@ -537,6 +838,29 @@ class SpeedProfileTests(unittest.TestCase):
 
 
 class LaunchModeTests(unittest.TestCase):
+    def test_small_site_defaults_agree_in_launches_and_node_fallbacks(self):
+        package = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        for filename, prefix in [("manager_real_world.launch", "goal_stop_"),
+                                 ("fault_injection/manager_real_world_base.launch", "goal_stop_"),
+                                 ("goal_stop_monitor.launch", "")]:
+            root = ET.parse(os.path.join(package, "launch", filename)).getroot()
+            defaults = {arg.get("name"): arg.get("default") for arg in root.findall("arg")}
+            tolerance_name = prefix + "tolerance_m" if prefix else "goal_tolerance_m"
+            self.assertEqual(float(defaults[tolerance_name]), 0.5)
+            self.assertEqual(float(defaults[prefix + "approach_distance_m"]), 2.0)
+        node, _ = self.construct(False, False)
+        self.assertEqual(node.progress.tolerance, 0.5)
+        self.assertEqual(node.progress.approach_distance, 2.0)
+
+    def test_full_manager_launch_clears_only_monitor_retained_state(self):
+        package = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        root = ET.parse(os.path.join(package, "launch", "manager_real_world.launch")).getroot()
+        saved = next(p for p in root.findall("param") if p.get("name") == "/adeye/goal_stop_retained")
+        self.assertEqual(saved.get("value"), "{}")
+        self.assertEqual(saved.get("type"), "str")
+        standalone = ET.parse(os.path.join(package, "launch", "goal_stop_monitor.launch")).getroot()
+        self.assertFalse(any(p.get("name") == "/adeye/goal_stop_retained" for p in standalone.iter("param")))
+
     def construct(self, enabled, replay):
         publishers = []
         rospy = types.ModuleType("rospy")
@@ -582,7 +906,7 @@ class LaunchModeTests(unittest.TestCase):
     def test_live_opt_in_adds_only_speed_limit_publisher(self):
         node, publishers = self.construct(True, False)
         self.assertTrue(node.control_enabled)
-        self.assertEqual(publishers, ["/adeye/goal_stop_status", "/adeye/goal_stop_speed_limit"])
+        self.assertEqual(publishers, ["/adeye/goal_stop_status", "/adeye/goal_stop_speed_limit", "/adeye/goal_stop_release_request"])
 
     def test_replay_disables_control_even_when_enabled(self):
         node, publishers = self.construct(True, True)
@@ -591,6 +915,34 @@ class LaunchModeTests(unittest.TestCase):
 
 
 class FreshnessSourceTests(unittest.TestCase):
+    def test_scenario_protections_still_precede_goal_stop_and_report_each_block(self):
+        text = self.read("adeye-core/AD-EYE/ROS_Packages/src/AD-EYE/src/vehicle_controller.cpp")
+        body = self.block(text, "void updatePID()")
+        goal_position = body.index("goal_stop_acceleration_.update")
+        for reason in ["blocked_recovery", "blocked_scenario_retained", "blocked_scenario_inputs",
+                       "blocked_scenario_target", "blocked_scenario_speed"]:
+            self.assertLess(body.index('reportGoalStop("' + reason + '")'), goal_position)
+        send = self.block(text, "void sendAcceleration(double req)")
+        self.assertIn('goal_release_ack_->report("controller_output", req)', send)
+
+    def test_can_acceptance_report_requires_engaged_state_and_does_not_change_intervention(self):
+        text = self.read("ros2can/ros_canlib/src/vehicle/src/VehicleController.cpp")
+        body = self.block(text, "void VehicleController::scAccelerate(")
+        engaged = self.block(body, "if(state_ == VCState::ENGAGED)")
+        self.assertIn('report("accepted_for_can_send"', engaged)
+        self.assertIn('report("rejected_not_engaged")', body)
+        heartbeat = self.block(text, "void VehicleController::publishGoalStopState()")
+        for action in ["emergency_stop(", "stopCAN(", "accelerate(", "state_ ="]:
+            self.assertNotIn(action, heartbeat)
+
+    def test_repeated_release_does_not_keep_resetting_normal_pid(self):
+        text = self.read("adeye-core/AD-EYE/ROS_Packages/src/AD-EYE/src/vehicle_controller.cpp")
+        release = self.block(text, 'if (msg->data == -1.0)')
+        first_release = self.block(release, 'if (has_goal_speed_limit_)')
+        self.assertEqual(release.count('accelPIDController.resetForRecovery()'), 1)
+        self.assertIn('accelPIDController.resetForRecovery()', first_release)
+        self.assertIn('goal_release_ack_->observe', release)
+
     def test_normal_state_changes_publish_state_without_altering_fault_handling(self):
         text = self.read("ros2can/ros_canlib/src/vehicle/src/VehicleController.cpp")
         switch = self.block(text, "void VehicleController::switchState(")

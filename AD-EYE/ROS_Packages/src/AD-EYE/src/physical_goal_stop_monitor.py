@@ -10,6 +10,7 @@ import json
 import math
 import threading
 import time
+import uuid
 
 
 def finite(value):
@@ -52,7 +53,7 @@ def route_distance(points, position, previous_remaining=None):
 class GoalProgress(object):
     """Calculate goal progress without reading ROS or sending car commands."""
 
-    def __init__(self, tolerance=1.0, approach_distance=5.0,
+    def __init__(self, tolerance=0.5, approach_distance=2.0,
                  deceleration=0.5, reaction_time=0.5,
                  stopped_speed=0.1, stopped_duration=1.0, command_jerk=0.5):
         values = [tolerance, approach_distance, deceleration, reaction_time,
@@ -68,7 +69,7 @@ class GoalProgress(object):
         self.stopped_speed = stopped_speed
         self.stopped_duration = stopped_duration
         # Allow room for the acceleration request to build gradually as well
-        # as for the configured reaction margin. This is not a car model.
+        # as for the configured reaction margin.
         self.slowing_margin = reaction_time + deceleration / (2.0 * command_jerk)
         self.reset()
 
@@ -115,6 +116,12 @@ class GoalProgress(object):
             # from standstill until the distance-based allowance is reached.
             if speed > 0.0 and speed >= speed_limit:
                 self.stop_requested = True
+        if self.stop_requested:
+            # Once final slowing starts, finish it. Missing the exact point must
+            # not leave the car driving forever at a small positive speed.
+            speed_limit = 0.0
+            if self.state != "STOPPED":
+                self.state = "STOPPING"
         return {"progress_state": self.state,
                 "would_request_stop": self.stop_requested,
                 "suggested_speed_limit_mps": speed_limit,
@@ -177,8 +184,8 @@ class PhysicalGoalStopMonitor(object):
                                      [self.input_timeout, self.ad_timeout, self.rate])):
             raise ValueError("Invalid monitor frame, timeouts or rate")
         self.progress = GoalProgress(
-            float(rospy.get_param("~goal_tolerance_m", 1.0)),
-            float(rospy.get_param("~approach_distance_m", 5.0)),
+            float(rospy.get_param("~goal_tolerance_m", 0.5)),
+            float(rospy.get_param("~approach_distance_m", 2.0)),
             float(rospy.get_param("~suggested_deceleration_mps2", 0.5)),
             float(rospy.get_param("~reaction_time_s", 0.5)),
             float(rospy.get_param("~stopped_speed_mps", 0.1)),
@@ -191,7 +198,7 @@ class PhysicalGoalStopMonitor(object):
         self.previous_route_signature = None
         self.route_error = None
         self.route_frame = rospy.get_param("~route_frame", "map").lstrip("/")
-        self.route_goal_match = float(rospy.get_param("~route_goal_match_m", 10.0))
+        self.route_goal_match = float(rospy.get_param("~route_goal_match_m", 0.5))
         self.route_corridor = float(rospy.get_param("~route_corridor_m", 3.0))
         if not self.route_frame or not finite(self.route_goal_match) or self.route_goal_match <= 0 or not finite(self.route_corridor) or self.route_corridor <= 0:
             raise ValueError("Invalid route endpoint settings")
@@ -200,6 +207,22 @@ class PhysicalGoalStopMonitor(object):
         self.goal_id = 0
         self.recovery_hold = False
         self.new_goal_pending = False
+        self.release_id = ""
+        self.release_pending = False
+        self.release_acks = set()
+        components = rospy.get_param("~release_ack_components", ["/vehicle_controller", "/vi_controller"])
+        if not isinstance(components, (list, tuple)) or not all(isinstance(name, (str, type(u""))) and name.startswith("/") for name in components):
+            raise ValueError("Release confirmation components must be a list of ROS node names")
+        self.release_components = set(components)
+        self.known_release_components = set()
+        self.release_pub = None
+        self.consumers = {}
+        self.retained_param = "/adeye/goal_stop_retained"
+        self.saved_snapshot = None
+        self.restart_state = "FRESH_START"
+        self.storage_warning = ""
+        if self.control_enabled:
+            self.restore_state(rospy.get_param(self.retained_param, {}))
         self.goal_error = self.pose_error = self.speed_error = self.ad_error = None
         self.pub = rospy.Publisher("/adeye/goal_stop_status", String,
                                    queue_size=1, latch=True)
@@ -209,6 +232,7 @@ class PhysicalGoalStopMonitor(object):
             self.Float64 = Float64
             self.limit_pub = rospy.Publisher("/adeye/goal_stop_speed_limit", Float64,
                                              queue_size=1, latch=True)
+            self.release_pub = rospy.Publisher("/adeye/goal_stop_release_request", String, queue_size=1, latch=True)
         self.subs = [
             rospy.Subscriber(rospy.get_param("~goal_topic", "/move_base_simple/goal"),
                              PoseStamped, self.goal_callback, queue_size=1),
@@ -220,11 +244,16 @@ class PhysicalGoalStopMonitor(object):
                              String, self.ad_callback, queue_size=1),
             rospy.Subscriber(rospy.get_param("~route_topic", "/lane_waypoints_array"),
                              LaneArray, self.route_callback, queue_size=1)]
+        if self.control_enabled:
+            self.subs.append(rospy.Subscriber("/adeye/goal_stop_release_ack", String, self.release_ack, queue_size=20))
+        # Reading the downstream state is useful even when this monitor sends no limits.
+        self.subs.append(rospy.Subscriber("/adeye/goal_stop_consumer_status", String, self.consumer_status, queue_size=20))
         if rospy.get_param("/adeye/enable_manual_recovery", False):
             self.recovery_token = rospy.get_param("/adeye/vehicle_recovery_token", "")
             self.recovery_hold = bool(self.recovery_token)
             self.recovery_ack = rospy.Publisher("/adeye/vehicle_recovery_ack", String, queue_size=10, latch=True)
             self.recovery_sub = rospy.Subscriber("/adeye/vehicle_recovery_control", String, self.recovery_callback, queue_size=10)
+            self.recovery_probe = rospy.Subscriber("/adeye/vehicle_recovery_probe", String, self.recovery_callback, queue_size=10)
         self.shutdown = threading.Event()
         rospy.on_shutdown(self.shutdown.set)
         self.worker = threading.Thread(target=self.run)
@@ -232,6 +261,95 @@ class PhysicalGoalStopMonitor(object):
         self.worker.start()
         rospy.loginfo("Goal arrival: %s", "live target-speed limiting enabled; no brake hold"
                       if self.control_enabled else "monitor only")
+
+    def restore_state(self, saved):
+        """Keep the old restriction, not the old goal or its execution."""
+        if saved == {}:
+            return
+        try:
+            if isinstance(saved, (str, type(u""))):
+                saved = json.loads(saved)
+            if saved == {}:
+                return
+            if not isinstance(saved, dict) or saved.get("version") != 1:
+                raise ValueError("Unknown saved state")
+            limit, target = saved.get("limit"), saved.get("target")
+            if limit is not None:
+                if (isinstance(limit, bool) or isinstance(target, bool) or
+                        not all(isinstance(v, (int, float)) and finite(v) for v in [limit, target]) or
+                        not 0 <= target <= limit):
+                    raise ValueError("Invalid saved limit")
+            elif target is not None:
+                raise ValueError("Saved target without a limit")
+            release_id = saved.get("release_id", "")
+            if (not isinstance(release_id, (str, type(u""))) or
+                    (release_id and (len(release_id) != 32 or any(c not in "0123456789abcdef" for c in release_id)))):
+                raise ValueError("Invalid saved release")
+            pending = saved.get("release_pending", False)
+            if (not isinstance(pending, bool) or (pending and not release_id) or
+                    (release_id and limit is not None)):
+                raise ValueError("Invalid saved release state")
+            components = saved.get("release_components", [])
+            if not isinstance(components, list) or not all(isinstance(c, (str, type(u""))) and c.startswith("/") for c in components):
+                raise ValueError("Invalid saved component list")
+            self.speed_profile.limit, self.speed_profile.target = limit, target
+            self.speed_profile.last_time = time.time() if limit is not None else None
+            self.release_id, self.release_pending = release_id, pending
+            # Ask for fresh receipts after a restart; old receipts do not prove current receipt.
+            self.release_components.update(components)
+            if release_id:
+                self.release_pending = True
+            self.restart_state = "RETAINED_STOP" if limit is not None else "RETAINED_RELEASE" if release_id else "FRESH_START"
+        except (ValueError, TypeError):
+            # Do not invent a stop or a release from broken saved information.
+            self.restart_state = "SAVED_STATE_INVALID"
+
+    def save_state(self):
+        if not self.control_enabled:
+            return
+        saved = {"version": 1, "limit": self.speed_profile.limit, "target": self.speed_profile.target,
+                 "release_id": self.release_id, "release_pending": self.release_pending,
+                 "release_components": sorted(self.release_components)}
+        if saved == self.saved_snapshot:
+            return
+        try:
+            # A JSON string also works on older ROS parameter servers, which cannot store null values.
+            self.rospy.set_param(self.retained_param, json.dumps(saved, allow_nan=False, sort_keys=True))
+            self.saved_snapshot = saved
+            self.storage_warning = ""
+        except Exception:
+            # Saving problems are information only; never release or change a command here.
+            self.storage_warning = "STOP_STATE_NOT_SAVED"
+
+    def consumer_status(self, message):
+        """Display consumer reports. Their age never changes vehicle commands."""
+        try:
+            data = json.loads(message.data)
+            if not isinstance(data, dict): return
+            component, active = data["component"], data["limit_active"]
+            if not isinstance(component, (str, type(u""))) or not component.startswith("/") or not isinstance(active, bool): return
+            if not isinstance(data.get("phase"), (str, type(u""))): return
+            if data.get("role") not in ("controller", "ros2can", "proxy"): return
+            for name in ["wall_time_s", "output_wall_time_s", "speed_limit_mps", "acceleration_mps2"]:
+                value = data.get(name)
+                if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not finite(value)): return
+            if data.get("wall_time_s") is None or (active and (data.get("speed_limit_mps") is None or data["speed_limit_mps"] < 0)): return
+            with self.lock:
+                self.consumers[component] = dict(data, received_wall_time_s=time.time())
+        except (ValueError, TypeError, KeyError):
+            pass
+
+    def consumer_report(self, now):
+        reports = []
+        for component in sorted(self.consumers):
+            data = dict(self.consumers[component])
+            data["age_s"] = max(0.0, now - data["wall_time_s"])
+            data["outdated"] = (now - data["received_wall_time_s"] > self.input_timeout or
+                                not 0 <= now - data["wall_time_s"] <= self.input_timeout)
+            output_time = data.get("output_wall_time_s")
+            data["output_age_s"] = max(0.0, now - output_time) if output_time else None
+            reports.append(data)
+        return reports
 
     @staticmethod
     def valid_pose(message):
@@ -256,6 +374,25 @@ class PhysicalGoalStopMonitor(object):
             self.goal_id += 1
             self.progress.reset()
             self.new_goal_pending = True
+
+    def release_ack(self, message):
+        """Receipt information only. Missing replies never start or stop the car."""
+        try:
+            data = json.loads(message.data)
+            component = data["component"]
+            if not isinstance(component, (str, type(u""))) or not component.startswith("/"):
+                return
+            with self.lock:
+                if data.get("phase") in ("available", "released"):
+                    self.known_release_components.add(component)
+                    if self.release_id:
+                        self.release_components.add(component)
+                if data.get("phase") == "released" and data.get("release_id") == self.release_id and self.release_id:
+                    self.release_acks.add(component)
+                if self.release_id:
+                    self.release_pending = not self.release_components.issubset(self.release_acks)
+        except (ValueError, TypeError, KeyError):
+            pass
 
     def route_callback(self, message):
         with self.lock:
@@ -296,7 +433,9 @@ class PhysicalGoalStopMonitor(object):
         if not separator or not token or any(c not in "0123456789abcdef" for c in token):
             return
         with self.lock:
-            if action == "PREPARE":
+            if action == "CHECK":
+                phase = "capable"
+            elif action == "PREPARE":
                 self.recovery_hold = True
                 self.recovery_token = token
                 self.goal = None
@@ -305,8 +444,14 @@ class PhysicalGoalStopMonitor(object):
                 self.route_signature = self.previous_route_signature = None
                 self.goal_error = None
                 self.new_goal_pending = False
+                self.release_id = ""
+                self.release_pending = False
+                self.release_acks.clear()
+                self.consumers.clear()
                 self.progress.reset()
                 self.speed_profile.reset()
+                self.restart_state = "CLEARED_FOR_RECOVERY"
+                self.save_state()
                 if self.limit_pub is not None:
                     self.limit_pub.publish(self.Float64(data=-1.0))
                 phase = "prepared"
@@ -383,7 +528,11 @@ class PhysicalGoalStopMonitor(object):
                   "route_matched": False, "route_distance_remaining_m": None,
                   "route_cross_track_m": None, "distance_for_stop_m": None,
                   "route_warning": getattr(self, "route_error", None) or "WAITING_FOR_MATCHING_ROUTE",
-                  "limitations": "Route endpoint matching is geometric, not a planner completion acknowledgement. Physical deceleration and CAN freshness are not verified."}
+                  "stopped_speed_mps": self.progress.stopped_speed,
+                  "stopped_duration_s": self.progress.stopped_duration,
+                  "goal_tolerance_m": self.progress.tolerance,
+                  "within_arrival_distance": None, "below_stopped_speed": None,
+                  "limitations": ""}
         issues = []
         warnings = []
         if self.replay:
@@ -410,6 +559,7 @@ class PhysicalGoalStopMonitor(object):
             issues.append("AD_NOT_ENGAGED")
         if self.speed is not None:
             result["speed_mps"] = self.speed.twist.linear.x
+            result["below_stopped_speed"] = abs(result["speed_mps"]) <= self.progress.stopped_speed
         if self.goal is not None and self.pose is not None:
             try:
                 goal, pose = self.transformed(self.goal), self.transformed(self.pose)
@@ -438,6 +588,8 @@ class PhysicalGoalStopMonitor(object):
             except ValueError:
                 issues.append("INVALID_GOAL_OR_ROUTE_DISTANCE")
                 result["distance_to_goal_m"] = result["distance_for_stop_m"] = None
+        if result["distance_for_stop_m"] is not None:
+            result["within_arrival_distance"] = result["distance_for_stop_m"] <= self.progress.tolerance
         if issues:
             self.progress.unavailable()
             result["state"] = "WAITING_FOR_GOAL" if self.goal is None else "INPUT_UNAVAILABLE"
@@ -455,13 +607,31 @@ class PhysicalGoalStopMonitor(object):
 
     def control_limit(self, status):
         release = False
+        # A consumer can report its old limit after the new goal was evaluated.
+        # Finish that human-requested handover, without releasing anything just on startup.
+        if (self.restart_state == "NEW_GOAL_EVALUATED" and self.goal is not None and
+                self.speed_profile.limit is None and not self.release_id and
+                any(c["limit_active"] for c in self.consumers.values())):
+            self.new_goal_pending = True
         if self.new_goal_pending and not status["input_issues"]:
             self.new_goal_pending = False
-            release = self.control_enabled and self.speed_profile.limit is not None
-            self.speed_profile.reset()
+            if not status["would_request_stop"]:
+                release = self.control_enabled and (self.speed_profile.limit is not None or self.release_pending or
+                    self.restart_state == "SAVED_STATE_INVALID" or any(c["limit_active"] for c in self.consumers.values()))
+                self.speed_profile.reset()
+                if release:
+                    self.release_id = uuid.uuid4().hex
+                    self.release_acks.clear()
+                    self.release_components.update(self.known_release_components)
+                    self.release_pending = True
+            # If the new goal also needs stopping, keep the old limit instead
+            # of briefly handing control back to the planner.
+            self.restart_state = "NEW_GOAL_EVALUATED"
         requested = None
-        if not release and self.control_enabled and status["would_request_stop"]:
-            requested = status["suggested_speed_limit_mps"]
+        if self.control_enabled and status["would_request_stop"]:
+            requested = 0.0
+            self.release_pending = False
+            self.release_id = ""
         # A missing message never creates a stop request or releases an existing one.
         limit = self.speed_profile.update(requested, status["speed_mps"], time.time())
         status["goal_stop_speed_limit_mps"] = limit
@@ -475,13 +645,25 @@ class PhysicalGoalStopMonitor(object):
         status["new_goal_release_implemented"] = True
         status["new_goal_pending"] = self.new_goal_pending
         status["released_for_new_goal"] = release
+        status["release_pending"] = self.release_pending
+        status["release_id"] = self.release_id or None
+        status["release_waiting_for"] = sorted(self.release_components - self.release_acks) if self.release_pending else []
+        status["release_confirmed"] = bool(self.release_id and not self.release_pending)
         if release:
             status["reason"] = "NEW_GOAL_RELEASED"
         status["goal_acceptance"] = "Current-goal matched global route when available; otherwise RViz-point distance. No planner completion acknowledgement."
         status["brake_hold_requested"] = False
+        self.save_state()
+        status["restart_state"] = self.restart_state
+        status["storage_warning"] = self.storage_warning
+        status["consumer_reports"] = self.consumer_report(time.time())
+        status["consumer_reports_informational_only"] = True
+        status["physical_can_acceptance_verified"] = False
         # -1 removes the speed limit on this topic. Other negative values are not allowed.
-        # First send the request to remove the old limit. Check the new goal's limit on the next update.
-        return -1.0 if release else limit
+        # Repeat an intentional release until the participating nodes confirm it.
+        # A missing reply only keeps this same release repeated; it does not
+        # request braking, emergency mode or a manager restart.
+        return -1.0 if release or self.release_pending else limit
 
     def run(self):
         while not self.shutdown.is_set() and not self.rospy.is_shutdown():
@@ -492,6 +674,8 @@ class PhysicalGoalStopMonitor(object):
                 publish_limit = (not getattr(self, "recovery_hold", False) and self.control_enabled and limit is not None and
                                  self.ad is not None and self.ad["state"] == "ENGAGED")
                 if publish_limit:
+                    if limit == -1.0 and self.release_pub is not None:
+                        self.release_pub.publish(self.String(data=self.release_id))
                     self.limit_pub.publish(self.Float64(data=limit))
             self.pub.publish(self.String(data=json.dumps(message, allow_nan=False)))
             self.shutdown.wait(1.0 / self.rate)
