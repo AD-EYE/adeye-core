@@ -1,8 +1,8 @@
 <!-- -->
 <launch>
     <arg name="world_name" default="W18_Test_Track"/>
-    <arg name="PointCloud_Files_Folder" value="/home/adeye/experiments/$(arg world_name)/Pointcloud_Files/"/>
-    <arg name="VectorMap_Files_Folder" value="/home/adeye/experiments/$(arg world_name)/Vector_Map_Files/"/>
+    <arg name="PointCloud_Files_Folder" default="/home/adeye/experiments/$(arg world_name)/Pointcloud_Files/"/>
+    <arg name="VectorMap_Files_Folder" default="/home/adeye/experiments/$(arg world_name)/Vector_Map_Files/"/>
 
     <include file="/home/adeye/experiments/$(arg world_name)/map_params.launch" />
 
@@ -16,17 +16,17 @@
     </node>
 
     <!-- Point Cloud Map Filter -->
-    <node pkg="rostopic" type="rostopic" name="config_voxel_grid_filter_rostopic"
+    <node pkg="rostopic" type="rostopic" name="config_voxel_grid_filter_rostopic_map"
         args="pub -l /config/map_voxel_grid_filter autoware_config_msgs/ConfigVoxelGridFilter
         '{voxel_leaf_size: 1 , measurement_range: 200.0}' "
     />
 <!--
     <node pkg="points_downsampler" name="map_voxel_grid_filter" type="voxel_grid_filter">
-        <param name="points_topic" value="points_map_full" />
+        <!-- <param name="points_topic" value="points_map_full" /> -->
         <remap from="/filtered_points" to="/points_map" />
         <remap from="/config/voxel_grid_filter" to="/config/map_voxel_grid_filter" />
-        <param name="output_log" value="false" />
-        <param name="latch" value="true" />
+        <!-- <param name="output_log" value="false" />
+        <param name="latch" value="true" /> -->
     </node>
 -->
     <!-- Vector Map -->
