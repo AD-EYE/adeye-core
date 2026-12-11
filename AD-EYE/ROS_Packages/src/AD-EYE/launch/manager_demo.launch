@@ -1,6 +1,9 @@
 <!-- -->
 <launch>
 
+  <arg name="use_hil" default="false" />
+  <arg name="use_ouster" default="false" />
+
 <!--<remap from="/ouster/points" to="points_raw"/>-->
 
     <node
@@ -12,7 +15,7 @@
     />
 
 
-    <include file="$(find can_vehicle)/launch/vic.launch"/>
+    <include file="$(find can_vehicle)/launch/vic.launch" if="$(arg use_hil)"/>
 
     <!-- uncommend for playing back rosbags and publishing initial pose-->
     <!--<node pkg="adeye" type="lidar_timestamp_update.py" name="lidar_timestamp_update">
@@ -28,7 +31,7 @@
     <node pkg="adeye" type="camera_gmsl_publisher" name="camera_gmsl_publisher" respawn="true"/>
 
 -->
-    <include file="$(find ouster_ros)/ouster.launch">
+    <include file="$(find ouster_ros)/ouster.launch" if="$(arg use_ouster)">
         <arg name="sensor_hostname" value="os-122132000155.local"/>
         <arg name="viz" value="false"/>
         <arg name="metadata" value="/home/adeye/ouster-metadata.json"/>
