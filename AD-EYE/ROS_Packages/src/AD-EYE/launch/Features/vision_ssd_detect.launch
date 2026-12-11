@@ -17,21 +17,21 @@
 
 	<!-- SSD -->
 	<node ns="$(arg camera)" pkg="vision_ssd_detect" name="vision_ssd_detect" type="vision_ssd_detect">
-		<param name="network_definition_file" type="str" value="$(arg network_definition_file)"/>
+		<!-- <param name="network_definition_file" type="str" value="$(arg network_definition_file)"/>
 		<param name="pretrained_model_file" type="str" value="$(arg pretrained_model_file)"/>
 		<param name="use_gpu" type="bool" value="$(arg use_gpu)"/>
 		<param name="score_threshold" type="double" value="$(arg score_threshold)"/>
 		<param name="gpu_device_id" type="int" value="$(arg gpu_device_id)"/>
-		<param name="image_raw_node" type="str" value="$(arg image_src)"/>
+		<param name="image_raw_node" type="str" value="$(arg image_src)"/> -->
 		<remap from="/detection/image_detector/objects" to="$(arg object_src)"/>
 		<env name="GLOG_minloglevel" value="1"/>
 	</node>
 
 	<node ns="$(arg camera)" pkg="detected_objects_visualizer" type="visualize_rects" name="ssd_rects"
 				output="screen">
-		<param name="image_src" value="/$(arg camera)/$(arg image_src)"/>
+		<!-- <param name="image_src" value="/$(arg camera)/$(arg image_src)"/>
 		<param name="image_out" value="/$(arg image_out)"/>
-		<param name="object_src" value="/$(arg camera)/$(arg object_src)"/> <!-- this is fixed by definition -->
+		<param name="object_src" value="/$(arg camera)/$(arg object_src)"/> --> <!-- this is fixed by definition -->
 	</node>
 
 </launch>
