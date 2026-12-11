@@ -27,12 +27,12 @@
     <arg name="enableFollowing" default="true"/>
     <arg name="enableTrafficLightBehavior" default="true"/>
     <arg name="enableStopSignBehavior" default="true"/>
-    <arg name="enableLaneChange" default="true"/>
+    <arg name="enableLaneChange_motion" default="true"/>
 
     <arg name="width" default="1.958"/>
-    <param name="car_width" type="double" value="$(arg width)" />
+    <!-- <param name="car_width" type="double" value="$(arg width)" /> -->
     <arg name="length" default="4.953"/>
-    <param name="car_length" type="double" value="$(arg length)" />
+    <!-- <param name="car_length" type="double" value="$(arg length)" /> -->
     <arg name="wheelBaseLength" default="2.984"/>
     <arg name="turningRadius" default="1.0"/> <!-- The original value was 5.2-->
     <arg name="maxSteerAngle" default="0.8"/> <!-- The original value was 0.45-->
@@ -46,7 +46,7 @@
     <arg name="maxAcceleration" default="3.0"/>
     <arg name="maxDeceleration" default="-3.0"/>
 
-    <arg name="velocitySource"
+    <arg name="velocitySource_motion"
          default="1"/> <!-- read velocities from (0- Odometry, 1- autoware current_velocities, 2- car_info) "" -->
 
     <!--waypoint_follower pure_pursuit settings-->
@@ -82,7 +82,7 @@
         <arg name="enableFollowing" value="$(arg enableFollowing)"/>
         <arg name="enableTrafficLightBehavior" value="$(arg enableTrafficLightBehavior)"/>
         <arg name="enableStopSignBehavior" value="$(arg enableStopSignBehavior)"/>
-        <arg name="enableLaneChange" value="$(arg enableLaneChange)"/>
+        <arg name="enableLaneChange" value="$(arg enableLaneChange_motion)"/>
 
         <arg name="width" value="$(arg width)"/>
         <arg name="length" value="$(arg length)"/>
@@ -99,7 +99,7 @@
         <arg name="maxAcceleration" value="$(arg maxAcceleration)"/>
         <arg name="maxDeceleration" value="$(arg maxDeceleration)"/>
 
-        <arg name="velocitySource" value="$(arg velocitySource)"/>
+        <arg name="velocitySource" value="$(arg velocitySource_motion)"/>
     </include>
 
     <!-- op_trajectory_generator -->
@@ -119,7 +119,7 @@
 
     <!-- op_behavior_selector -->
     <include file="$(find op_local_planner)/launch/op_behavior_selector.launch">
-        <param name="evidence_tust_number" value="25"/>
+        <!-- <param name="evidence_tust_number" value="25"/> -->
     </include>
 
     <!-- pure_pursuit config -->
@@ -135,8 +135,8 @@
 
     <!-- rosrun waypoint_follower pure_pursuit -->
     <node pkg="waypoint_follower" type="pure_pursuit" name="pure_pursuit" output="log" respawn="true">
-        <param name="is_linear_interpolation" value="$(arg is_linear_interpolation)"/>
-        <param name="publishes_for_steering_robot" value="$(arg publishes_for_steering_robot)"/>
+        <!-- <param name="is_linear_interpolation" value="$(arg is_linear_interpolation)"/>
+        <param name="publishes_for_steering_robot" value="$(arg publishes_for_steering_robot)"/> -->
     </node>
 
     <!-- twist_filter -->
