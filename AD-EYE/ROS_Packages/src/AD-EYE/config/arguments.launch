@@ -66,7 +66,7 @@
     <arg name="camera_tf_qw" default="1.0"/>
 
 <!-- camera_setup connection --> 
-<include file="$(find adeye)/launch/camera_setup.launch">
+<include file="$(find adeye)/launch/Features/camera_setup.launch">
     <arg name="camera" value="$(arg camera)"/>
     <arg name="camera_tf_x" value="$(arg camera_tf_x)"/>
     <arg name="camera_tf_y" value="$(arg camera_tf_y)"/>
@@ -84,7 +84,7 @@
     <arg name="outputTopic" default="output"/>
 
 <!-- cameraObjectListFuse connection --> 
-<include file="$(find adeye)/launch/cameraObjectListFuse.launch">
+<include file="$(find adeye)/launch/Features/cameraObjectListFuse.launch">
     <arg name="nodeName" value="$(arg nodeName)"/>
     <arg name="inputTopic1" value="$(arg inputTopic1)"/>
     <arg name="inputTopic2" value="$(arg inputTopic2)"/>
@@ -98,7 +98,7 @@
     <arg name="fused_topic" default="output"/>
 
 <!-- lidarRadarFuse connection --> 
-<include file="$(find adeye)/launch/lidarRadarFuse.launch">
+<include file="$(find adeye)/launch/Features/lidarRadarFuse.launch">
     <arg name="nodeName" value="$(arg lidar_nodeName)"/>
     <arg name="lidar_topic" value="$(arg lidar_topic)"/>
     <arg name="radar_topic" value="$(arg radar_topic)"/>
@@ -147,7 +147,7 @@
     <arg name="topic_pose_stamped" default="/ground_truth_pose"/>
 
 <!-- my_fake_localization connection --> 
-<include file="$(find adeye)/launch/my_fake_localization.launch" if="$(arg use_fake)">
+<include file="$(find adeye)/launch/Features/my_fake_localization.launch" if="$(arg use_fake)">
     <arg name="lidar_frame_id" value="$(arg lidar_frame_id)" />
     <arg name="topic_pose_stamped" value="$(arg topic_pose_stamped)"/>
     <arg name="fake_tf_x" value="$(arg tf_x)"/>
@@ -168,7 +168,7 @@
     <arg name="qw" default="0.70710678" />
 
 <!-- my_goal connection --> 
-<include file="$(find adeye)/launch/my_goal.launch" if="$(arg use_fake)">
+<include file="$(find adeye)/launch/Features/my_goal.launch" if="$(arg use_fake)">
     <arg name="x" value="$(arg x)" />
     <arg name="y" value="$(arg y)" />
     <arg name="z" value="$(arg z)" />
@@ -182,7 +182,7 @@
     <arg name="localization_topic_pose_stamped" default="/gnss_pose"/> <!-- ndt_pose | icp_pose | gnss_pose -->
 
 <!-- my_localization connection --> 
-<include file="$(find adeye)/launch/my_localization.launch" unless="$(arg use_fake)">
+<include file="$(find adeye)/launch/Features/my_localization.launch" unless="$(arg use_fake)">
     <arg name="localization_lidar_frame" value="$(arg lidar_frame_id)" />
     <arg name="topic_pose_stamped" value="$(arg localization_topic_pose_stamped)"/> <!-- ndt_pose | icp_pose | gnss_pose -->
     <arg name="tf_x" value="$(arg tf_x)"/>
@@ -198,7 +198,7 @@
     <arg name="VectorMap_Files_Folder" value="/home/adeye/experiments/$(arg world_name)/Vector_Map_Files/"/>
 
 <!-- my_map connection --> 
-<include file="$(find adeye)/launch/my_map.launch">
+<include file="$(find adeye)/launch/Features/my_map.launch">
     <arg name="world_name" value="$(arg world_name)"/>
     <arg name="PointCloud_Files_Folder" value="$(arg PointCloud_Files_Folder)"/>
     <arg name="VectorMap_Files_Folder" value="$(arg VectorMap_Files_Folder)"/>
@@ -215,7 +215,7 @@
     <arg name="enableDynamicMapUpdate" default="false"/>
 
 <!-- my_mission_planning connection --> 
-<include file="$(find adeye)/launch/my_mission_planning.launch">
+<include file="$(find adeye)/launch/Features/my_mission_planning.launch">
     <arg name="pathDensity" value="$(arg pathDensity)"/> <!-- distance between each two waypoints-->
     <arg name="enableSmoothing" value="$(arg enableSmoothing)"/> <!-- 1 or 0 -->
     <arg name="enableLaneChange" value="$(arg enableLaneChange)"/> <!-- 1 or 0 -->
@@ -264,7 +264,7 @@
     <arg name="publishes_for_steering_robot" default="true"/>
 
 <!-- my_motion_planning connection --> 
-<include file="$(find adeye)/launch/my_motion_planning.launch">
+<include file="$(find adeye)/launch/Features/my_motion_planning.launch">
     <arg name="pathDensity" value="$(arg motion_pathDensity)"/>
     <arg name="rollOutDensity" value="$(arg rollOutDensity)"/>
     <arg name="rollOutsNumber" value="$(arg rollOutsNumber)"/>
@@ -308,7 +308,7 @@
     <arg name="frame_targetFrame" default="map"/>
 
 <!-- objectsFrameAdapter connection --> 
-<include file="$(find adeye)/launch/objectsFrameAdapter.launch">
+<include file="$(find adeye)/launch/Features/objectsFrameAdapter.launch">
     <arg name="nodeName" value="$(arg frame_nodeName)"/>
     <arg name="inputTopic" value="$(arg frame_inputTopic)"/>
     <arg name="outputTopic" value="$(arg frame_outputTopic)"/>
@@ -324,7 +324,7 @@
   <arg name="area_height_back" default="25" />
 
 <!-- SSMP connection --> 
-<include file="$(find adeye)/launch/SSMP.launch">
+<include file="$(find adeye)/launch/Features/SSMP.launch">
   <arg name="world_name" value="$(arg world_name)"/>
   <arg name="use_ground_truth_dynamic_objects" value="$(arg use_ground_truth_dynamic_objects)"/> <!-- if the moving obstacles are obtained through a ground truth topic or should be from perception-->
   <arg name="Vector_Map_Folder" value="$(arg Vector_Map_Folder)"/>
