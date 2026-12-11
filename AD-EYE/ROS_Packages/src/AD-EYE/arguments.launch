@@ -1,0 +1,341 @@
+<launch>
+
+<!-- global arguments -->    
+    <arg name="test_automation" default="false"/>
+    <arg name="use_gpu" default="true"/>
+    <arg name="gpu_device_id" default="0"/>
+    <arg name="score_threshold" default="0.5"/>
+    <arg name="image_out" default="/image_rects"/>
+    <arg name="camera_info_src" default="/camera_info"/>
+    <arg name="min_car_dimensions" default="[3,2,2]"/>
+    <arg name="min_person_dimensions" default="[1,2,1]"/>
+    <arg name="min_truck_dimensions" default="[4,2,2]"/>
+    <arg name="sync_topics" default="false"/>
+    <arg name="sim" default="false"/> <!-- use_sim_time argument to change the value for simulation parts -->
+    <arg name="ground" default="false"/> <!-- use_ground_truth_dynamic_objects argument to change the value -->
+    <arg name="lidar_source" default="Simulation"/>
+    <arg name="gnss_source" default="Simulation"/>
+    <arg name="camera_source" default="Simulation"/>
+    <arg name="lidar_frame_id" default="os_sensor" />
+    <arg name="pathDensity" default="0.75"/> <!-- distance between each two waypoints-->
+    <arg name="world_name" default="W18_Test_Track"/>
+    <arg name="image_src" default="image_raw"/>
+    <arg name="camera" default="camera_1"/>
+    <arg name="use_hil" default="false" />
+    <arg name="use_ouster" default="false" />
+    <arg name="use_fake" default="true" />
+    <arg name="tf_x" default="0.6"/>
+    <arg name="tf_y" default="0.0"/>
+    <arg name="tf_z" default="2.0"/>
+    <arg name="tf_yaw" default="0.0"/>
+    <arg name="tf_pitch" default="0.0"/>
+    <arg name="tf_roll" default="0.0"/>
+    <arg name="detected_objects_range" default="detection/lidar_radar_fusion/objects"/>
+    <arg name="detected_objects_vision" default="image_tracker/objects"/>
+    <arg name="detected_objects_fusion" default="fusion/objects"/>
+    <arg name="overlap_threshold" default="0.4"/>
+    <arg name="points_node" value="/points_raw"/>
+    <arg name="network_definition_file" default="$(env HOME)/AD-EYE_Core/AD-EYE/Data/ssdcaffe_models/AD-EYE_SSD_Model/SSD_512x512/deploy.prototxt"/>
+    <arg name="pretrained_model_file" default="$(env HOME)/AD-EYE_Core/AD-EYE/Data/ssdcaffe_models/AD-EYE_SSD_Model/SSD_512x512/VGG_Dataset_SSD_512x512_iter_60000.caffemodel"/>
+    <arg name="remove_ground" value="true"/>
+    <arg name="downsample_cloud" value="true"/>
+    <arg name="leaf_size" value="0.2"/>
+    <arg name="cluster_size_min" value="7"/>
+    <arg name="cluster_size_max" value="100000"/>
+    <arg name="use_diffnormals" value="false"/>
+    <arg name="pose_estimation" value="true"/>
+    <arg name="keep_lanes" value="false"/>
+    <arg name="keep_lane_left_distance" value="5"/>
+    <arg name="keep_lane_right_distance" value="5"/>
+    <arg name="max_boundingbox_side" value="10"/>
+    <arg name="clip_min_height" value="-1.5"/>
+    <arg name="clip_max_height" value="0.5"/>
+    <arg name="output_frame" value="os_sensor"/>
+    <arg name="remove_points_upto" value="0.0"/>
+    <arg name="clustering_distance" value="0.75"/>
+    <arg name="cluster_merge_threshold" value="1.5"/>
+    <arg name="object_src" default="image_detector/objects"/>
+
+<!-- camera_setup arg --> 
+    <arg name="camera_tf_x" default="0.0"/>
+    <arg name="camera_tf_y" default="0.0"/>
+    <arg name="camera_tf_z" default="0.0"/>
+    <arg name="camera_tf_qx" default="0.0"/>
+    <arg name="camera_tf_qy" default="0.0"/>
+    <arg name="camera_tf_qz" default="0.0"/>
+    <arg name="camera_tf_qw" default="1.0"/>
+
+<!-- camera_setup connection --> 
+<include file="$(find adeye)/launch/camera_setup.launch">
+    <arg name="camera" value="$(arg camera)"/>
+    <arg name="camera_tf_x" value="$(arg camera_tf_x)"/>
+    <arg name="camera_tf_y" value="$(arg camera_tf_y)"/>
+    <arg name="camera_tf_z" value="$(arg camera_tf_z)"/>
+    <arg name="camera_tf_qx" value="$(arg camera_tf_qx)"/>
+    <arg name="camera_tf_qy" value="$(arg camera_tf_qy)"/>
+    <arg name="camera_tf_qz" value="$(arg camera_tf_qz)"/>
+    <arg name="camera_tf_qw" value="$(arg camera_tf_qw)"/>
+</include>
+
+<!-- cameraObjectListFuse arg --> 
+    <arg name="nodeName" default="cameraObjectsListFuse"/>
+    <arg name="inputTopic1" default="input1"/>
+    <arg name="inputTopic2" default="input2"/>
+    <arg name="outputTopic" default="output"/>
+
+<!-- cameraObjectListFuse connection --> 
+<include file="$(find adeye)/launch/cameraObjectListFuse.launch">
+    <arg name="nodeName" value="$(arg nodeName)"/>
+    <arg name="inputTopic1" value="$(arg inputTopic1)"/>
+    <arg name="inputTopic2" value="$(arg inputTopic2)"/>
+    <arg name="outputTopic" value="$(arg outputTopic)"/>
+</include>
+
+<!-- lidarRadarFuse arg --> 
+    <arg name="lidar_nodeName" default="lidarRadarFuse"/>
+    <arg name="lidar_topic" default="input1"/>
+    <arg name="radar_topic" default="input2"/>
+    <arg name="fused_topic" default="output"/>
+
+<!-- lidarRadarFuse connection --> 
+<include file="$(find adeye)/launch/lidarRadarFuse.launch">
+    <arg name="nodeName" value="$(arg lidar_nodeName)"/>
+    <arg name="lidar_topic" value="$(arg lidar_topic)"/>
+    <arg name="radar_topic" value="$(arg radar_topic)"/>
+    <arg name="fused_topic" value="$(arg fused_topic)"/>
+</include>
+
+<!-- manager_hil arg --> 
+
+<!-- manager_hil connection --> 
+<include file="$(find adeye)/launch/manager_hil.launch" if="$(arg use_hil)">
+    <arg name="test_automation" value="$(arg test_automation)"/>
+    <arg name="lidar_source" value="$(arg lidar_source)"/>
+    <arg name="gnss_source" value="$(arg gnss_source)"/>
+    <arg name="camera_source" value="$(arg camera_source)"/>
+    <arg name="use_hil" value="$(arg use_hil)" />
+</include> 
+
+<!-- manager_real_world arg --> 
+    <arg name="real_lidar_source" default="RealWorld"/>
+    <arg name="real_gnss_source" default="RealWorld"/>
+    <arg name="real_camera_source" default="RealWorld"/>
+
+<!-- manager_real_world connection --> 
+<group unless="$(arg use_fake)">
+  <include file="$(find adeye)/launch/manager_real_world.launch" if="$(arg use_hil)">
+    <arg name="real_test_automation" value="$(arg test_automation)"/>
+    <arg name="lidar_source" value="$(arg real_lidar_source)"/>
+    <arg name="gnss_source" value="$(arg real_gnss_source)"/>
+    <arg name="camera_source" value="$(arg real_camera_source)"/>
+    <arg name="use_hil" value="$(arg use_hil)" />
+    <arg name="use_ouster" value="$(arg use_ouster)" />
+  </include>
+</group>
+
+<!-- manager_simulation arg --> 
+
+<!-- manager_simulation connection --> 
+<include file="$(find adeye)/launch/manager_simulation.launch" unless="$(arg use_hil)">
+    <arg name="test_automation" value="$(arg test_automation)"/>
+    <arg name="lidar_source" value="$(arg lidar_source)"/>
+    <arg name="gnss_source" value="$(arg gnss_source)"/>
+    <arg name="camera_source" value="$(arg camera_source)"/>
+</include>
+
+<!-- my_fake_localization arg -->  
+    <arg name="topic_pose_stamped" default="/ground_truth_pose"/>
+
+<!-- my_fake_localization connection --> 
+<include file="$(find adeye)/launch/my_fake_localization.launch" if="$(arg use_fake)">
+    <arg name="lidar_frame_id" value="$(arg lidar_frame_id)" />
+    <arg name="topic_pose_stamped" value="$(arg topic_pose_stamped)"/>
+    <arg name="fake_tf_x" value="$(arg tf_x)"/>
+    <arg name="fake_tf_y" value="$(arg tf_y)"/>
+    <arg name="fake_tf_z" value="$(arg tf_z)"/>
+    <arg name="fake_tf_yaw" value="$(arg tf_yaw)"/>
+    <arg name="fake_tf_pitch" value="$(arg tf_pitch)"/>
+    <arg name="fake_tf_roll" value="$(arg tf_roll)"/>
+</include>
+
+<!-- my_goal arg -->
+    <arg name="x" default="9.4874159520884" />
+    <arg name="y" default="32.93643755792638" />
+    <arg name="z" default="0.0" />
+    <arg name="qx" default="0.0" />
+    <arg name="qy" default="0.0" />
+    <arg name="qz" default="0.70710678" />
+    <arg name="qw" default="0.70710678" />
+
+<!-- my_goal connection --> 
+<include file="$(find adeye)/launch/my_goal.launch" if="$(arg use_fake)">
+    <arg name="x" value="$(arg x)" />
+    <arg name="y" value="$(arg y)" />
+    <arg name="z" value="$(arg z)" />
+    <arg name="qx" value="$(arg qx)" />
+    <arg name="qy" value="$(arg qy)" />
+    <arg name="qz" value="$(arg qz)" />
+    <arg name="qw" value="$(arg qw)" />
+</include>
+
+<!-- my_localization arg -->
+    <arg name="localization_topic_pose_stamped" default="/gnss_pose"/> <!-- ndt_pose | icp_pose | gnss_pose -->
+
+<!-- my_localization connection --> 
+<include file="$(find adeye)/launch/my_localization.launch" unless="$(arg use_fake)">
+    <arg name="localization_lidar_frame" value="$(arg lidar_frame_id)" />
+    <arg name="topic_pose_stamped" value="$(arg localization_topic_pose_stamped)"/> <!-- ndt_pose | icp_pose | gnss_pose -->
+    <arg name="tf_x" value="$(arg tf_x)"/>
+    <arg name="tf_y" value="$(arg tf_y)"/>
+    <arg name="tf_z" value="$(arg tf_z)"/>
+    <arg name="tf_yaw" value="$(arg tf_yaw)"/>
+    <arg name="tf_pitch" value="$(arg tf_pitch)"/>
+    <arg name="tf_roll" value="$(arg tf_roll)"/>
+</include>
+
+<!-- my_map arg -->
+    <arg name="PointCloud_Files_Folder" value="/home/adeye/experiments/$(arg world_name)/Pointcloud_Files/"/>
+    <arg name="VectorMap_Files_Folder" value="/home/adeye/experiments/$(arg world_name)/Vector_Map_Files/"/>
+
+<!-- my_map connection --> 
+<include file="$(find adeye)/launch/my_map.launch">
+    <arg name="world_name" value="$(arg world_name)"/>
+    <arg name="PointCloud_Files_Folder" value="$(arg PointCloud_Files_Folder)"/>
+    <arg name="VectorMap_Files_Folder" value="$(arg VectorMap_Files_Folder)"/>
+</include>    
+
+<!-- my_mission_planning arg -->
+    <arg name="enableSmoothing" default="true"/> <!-- 1 or 0 -->
+    <arg name="enableLaneChange" default="false"/> <!-- 1 or 0 -->
+    <arg name="enableRvizInput" default="true"/> <!-- 1 or 0 -->
+    <arg name="enableReplan" default="true"/> <!-- 1 or 0 -->
+    <arg name="velocitySource" default="1"/> <!-- read velocities from (0- Odometry, 1- autoware current_velocities, 2- car_info) "" -->
+    <arg name="mapSource" default="0"/> <!-- Autoware=0, Vector Map Folder=1, kml file=2 -->
+    <arg name="mapFileName" default=""/> <!-- incase of kml map source -->
+    <arg name="enableDynamicMapUpdate" default="false"/>
+
+<!-- my_mission_planning connection --> 
+<include file="$(find adeye)/launch/my_mission_planning.launch">
+    <arg name="pathDensity" value="$(arg pathDensity)"/> <!-- distance between each two waypoints-->
+    <arg name="enableSmoothing" value="$(arg enableSmoothing)"/> <!-- 1 or 0 -->
+    <arg name="enableLaneChange" value="$(arg enableLaneChange)"/> <!-- 1 or 0 -->
+    <arg name="enableRvizInput" value="$(arg enableRvizInput)"/> <!-- 1 or 0 -->
+    <arg name="enableReplan" value="$(arg enableReplan)"/> <!-- 1 or 0 -->
+    <arg name="velocitySource" value="$(arg velocitySource)"/> <!-- read velocities from (0- Odometry, 1- autoware current_velocities, 2- car_info) "" -->
+    <arg name="mapSource" value="$(arg mapSource)"/> <!-- Autoware=0, Vector Map Folder=1, kml file=2 -->
+    <arg name="mapFileName" value="$(arg mapFileName)"/> <!-- incase of kml map source -->
+    <arg name="enableDynamicMapUpdate" value="$(arg enableDynamicMapUpdate)"/>
+</include>   
+
+<!-- my_motion_planning arg -->
+    <arg name="motion_pathDensity" default="0.75"/>
+    <arg name="rollOutDensity" default="0.5"/>
+    <arg name="rollOutsNumber" default="6"/>
+    <arg name="maxVelocity" default="5.0"/>
+    <arg name="minVelocity" default="0.1"/>
+    <arg name="maxLocalPlanDistance" default="50"/>
+    <arg name="horizonDistance" default="200"/>
+    <arg name="minFollowingDistance" default="20.0"/> <!-- should be bigger than Distance to follow -->
+    <arg name="minDistanceToAvoid" default="15.0"/> <!-- should be smaller than minFollowingDistance and larger than maxDistanceToAvoid -->
+    <arg name="maxDistanceToAvoid" default="5.0"/> <!-- should be smaller than minDistanceToAvoid -->
+    <arg name="speedProfileFactor" default="1.2"/>
+    <arg name="smoothingDataWeight" default="0.45"/>
+    <arg name="smoothingSmoothWeight" default="0.4"/>
+    <arg name="horizontalSafetyDistance" default="0.1"/>
+    <arg name="verticalSafetyDistance" default="0.5"/>
+    <arg name="enableSwerving" default="true"/>
+    <arg name="enableFollowing" default="true"/>
+    <arg name="enableTrafficLightBehavior" default="true"/>
+    <arg name="enableStopSignBehavior" default="true"/>
+    <arg name="enableLaneChange_motion" default="true"/>
+    <arg name="width" default="1.958"/>
+    <arg name="length" default="4.953"/>
+    <arg name="wheelBaseLength" default="2.984"/>
+    <arg name="turningRadius" default="1.0"/> <!-- The original value was 5.2-->
+    <arg name="maxSteerAngle" default="0.8"/> <!-- The original value was 0.45-->
+    <arg name="steeringDelay" default="1.2"/>
+    <arg name="minPursuiteDistance" default="3.0"/>
+    <arg name="additionalBrakingDistance" default="2.0"/>
+    <arg name="giveUpDistance" default="-4.0"/>
+    <arg name="maxAcceleration" default="3.0"/>
+    <arg name="maxDeceleration" default="-3.0"/>
+    <arg name="velocitySource_motion" default="1"/> <!-- read velocities from (0- Odometry, 1- autoware current_velocities, 2- car_info) "" -->
+    <arg name="is_linear_interpolation" default="true"/>
+    <arg name="publishes_for_steering_robot" default="true"/>
+
+<!-- my_motion_planning connection --> 
+<include file="$(find adeye)/launch/my_motion_planning.launch">
+    <arg name="pathDensity" value="$(arg motion_pathDensity)"/>
+    <arg name="rollOutDensity" value="$(arg rollOutDensity)"/>
+    <arg name="rollOutsNumber" value="$(arg rollOutsNumber)"/>
+    <arg name="maxVelocity" value="$(arg maxVelocity)"/>
+    <arg name="minVelocity" value="$(arg minVelocity)"/>
+    <arg name="maxLocalPlanDistance" value="$(arg maxLocalPlanDistance)"/>
+    <arg name="horizonDistance" value="$(arg horizonDistance)"/>
+    <arg name="minFollowingDistance" value="$(arg minFollowingDistance)"/> <!-- should be bigger than Distance to follow -->
+    <arg name="minDistanceToAvoid" value="$(arg minDistanceToAvoid)"/> <!-- should be smaller than minFollowingDistance and larger than maxDistanceToAvoid -->
+    <arg name="maxDistanceToAvoid" value="$(arg maxDistanceToAvoid)"/> <!-- should be smaller than minDistanceToAvoid -->
+    <arg name="speedProfileFactor" value="$(arg speedProfileFactor)"/>
+    <arg name="smoothingDataWeight" value="$(arg smoothingDataWeight)"/>
+    <arg name="smoothingSmoothWeight" value="$(arg smoothingSmoothWeight)"/>
+    <arg name="horizontalSafetyDistance" value="$(arg horizontalSafetyDistance)"/>
+    <arg name="verticalSafetyDistance" value="$(arg verticalSafetyDistance)"/>
+    <arg name="enableSwerving" value="$(arg enableSwerving)"/>
+    <arg name="enableFollowing" value="$(arg enableFollowing)"/>
+    <arg name="enableTrafficLightBehavior" value="$(arg enableTrafficLightBehavior)"/>
+    <arg name="enableStopSignBehavior" value="$(arg enableStopSignBehavior)"/>
+    <arg name="enableLaneChange_motion" value="$(arg enableLaneChange_motion)"/>
+    <arg name="width" value="$(arg width)"/>
+    <arg name="length" value="$(arg length)"/>
+    <arg name="wheelBaseLength" value="$(arg wheelBaseLength)"/>
+    <arg name="turningRadius" value="$(arg turningRadius)"/> <!-- The original value was 5.2-->
+    <arg name="maxSteerAngle" value="$(arg maxSteerAngle)"/> <!-- The original value was 0.45-->
+    <arg name="steeringDelay" value="$(arg steeringDelay)"/>
+    <arg name="minPursuiteDistance" value="$(arg minPursuiteDistance)"/>
+    <arg name="additionalBrakingDistance" value="$(arg additionalBrakingDistance)"/>
+    <arg name="giveUpDistance" value="$(arg giveUpDistance)"/>
+    <arg name="maxAcceleration" value="$(arg maxAcceleration)"/>
+    <arg name="maxDeceleration" value="$(arg maxDeceleration)"/>
+    <arg name="velocitySource_motion" value="$(arg velocitySource_motion)"/> <!-- read velocities from (0- Odometry, 1- autoware current_velocities, 2- car_info) "" -->
+    <arg name="is_linear_interpolation" value="$(arg is_linear_interpolation)"/>
+    <arg name="publishes_for_steering_robot" value="$(arg publishes_for_steering_robot)"/>
+</include>   
+
+<!-- objectsFrameAdapter arg -->
+    <arg name="frame_nodeName" default="objectsFrameAdapter"/>
+    <arg name="frame_inputTopic" default="input"/>
+    <arg name="frame_outputTopic" default="output"/>
+    <arg name="frame_targetFrame" default="map"/>
+
+<!-- objectsFrameAdapter connection --> 
+<include file="$(find adeye)/launch/objectsFrameAdapter.launch">
+    <arg name="nodeName" value="$(arg frame_nodeName)"/>
+    <arg name="inputTopic" value="$(arg frame_inputTopic)"/>
+    <arg name="outputTopic" value="$(arg frame_outputTopic)"/>
+    <arg name="targetFrame" value="$(arg frame_targetFrame)"/>
+</include>   
+
+<!-- SSMP arg -->
+  <arg name="use_ground_truth_dynamic_objects" default="false"/> <!-- if the moving obstacles are obtained through a ground truth topic or should be from perception-->
+ <arg name="Vector_Map_Folder" default="/home/adeye/experiments/$(arg world_name)/Vector_Map_Files/"/>
+  <arg name="Pex_Folder" default="$(find adeye)/../../../Experiments/$(arg world_name)/Simuation"/>
+  <arg name="area_width" default="35" />
+  <arg name="area_height_front" default="50" />
+  <arg name="area_height_back" default="25" />
+
+<!-- SSMP connection --> 
+<include file="$(find adeye)/launch/SSMP.launch">
+  <arg name="world_name" value="$(arg world_name)"/>
+  <arg name="use_ground_truth_dynamic_objects" value="$(arg use_ground_truth_dynamic_objects)"/> <!-- if the moving obstacles are obtained through a ground truth topic or should be from perception-->
+  <arg name="Vector_Map_Folder" value="$(arg Vector_Map_Folder)"/>
+  <arg name="Pex_Folder" value="$(arg Pex_Folder)"/>
+  <arg name="area_width" value="$(arg area_width)" />
+  <arg name="area_height_front" value="$(arg area_height_front)" />
+  <arg name="area_height_back" value="$(arg area_height_back)" />
+</include> 
+
+
+<!-- Load the yaml with all the parameters -->
+  <rosparam command="load" file="$(find adeye)/config/global_configuration.yaml" subst_value="true"/>
+
+</launch>

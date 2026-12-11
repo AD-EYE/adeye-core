@@ -1,0 +1,149 @@
+# GLOBAL PARAMETERS
+sensing/lidar_source: "$(arg lidar_source)"
+sensing/gnss_source: "$(arg gnss_source)"
+sensing/camera_source: "$(arg gnss_source)"
+localizer: "$(arg lidar_frame_id)"
+tf_x: "$(arg tf_x)"
+tf_y: "$(arg tf_y)"
+tf_z: "$(arg tf_z)"
+tf_yaw: "$(arg tf_yaw)"
+tf_pitch: "$(arg tf_pitch)"
+tf_roll: "$(arg tf_roll)"
+car_width: "$(arg width)"
+car_length: "$(arg length)"
+evidence_tust_number: 25
+use_sim_time: $(arg sim) #rosparam
+test_automation: $(arg test_automation)
+use_ground_truth_dynamic_objects: $(arg ground) #rosparam
+
+
+# NODE PARAMETERS
+
+navsat_driver:
+  port: "/dev/ttyACM0"
+  baud: 9600
+
+vehicle_controller_sim:
+  topic_velocity_current: "/current_velocity"
+  topic_acceleration_request: "/vehicle_acceleration_requested"
+  topic_steering_request: "/steering_angle_command"
+
+vehicle_controller_phy:
+  topic_velocity_current: "/current_velocity_phy"
+  topic_acceleration_request: "/acceleration_requested_phy"
+  topic_steering_request: "/steering_requested_phy"
+
+# camera_setup.launch parameters
+vision_beyond_track:
+  camera_info_src: "$(arg camera)/camera_info"
+  objects_topic_src: "/$(arg camera)/image_detector/objects"
+  camera_height: "$(arg tf_z)"
+
+# my_detection.launch parameters
+imm_ukf_pda:
+  gating_thres: 9.22
+  gate_probability: 0.99
+  detection_probability: 0.9
+  life_time_thres: 8
+  static_velocity_thres: 0.5
+  static_num_history_thres: 3
+  prevent_explosion_thres: 1000
+  lane_direction_chi_thres: 2.71
+  nearest_lane_distance_thres: 1.0
+  tracking_frame: "/world"
+  lane_frame: "/map"
+  use_sukf: "use_sukf"
+  use_vectormap: false
+
+lidar_detected_objects_visualizer:
+  objects_src_topic: "/detection/lidar_tracker/objects"
+
+detected_objects_visualizer:
+  objects_src_topic: "fusion/objects"
+
+# my_goal.launch parameters
+goal_publisher:
+  x: "$(arg x)"
+  y: "$(arg y)"
+  z: "$(arg z)"
+  qx: "$(arg qx)"
+  qy: "$(arg qy)"
+  qz: "$(arg qz)"
+  qw: "$(arg qw)"
+
+# my_map.launch parameters
+map_voxel_grid_filter:
+  points_topic: "points_map_full"
+  output_log: false
+  latch: true
+
+# my_motion_planning.launch parameters
+pure_pursuit:
+  is_linear_interpolation: "$(arg is_linear_interpolation)"
+  publishes_for_steering_robot: "$(arg publishes_for_steering_robot)"
+
+# range_vision_fusion.launch parameters
+range_vision_fusion:
+  detected_objects_range: "/$(arg detected_objects_range)"
+  detected_objects_vision: "/$(arg camera)/$(arg detected_objects_vision)"
+  camera_info_src: "$(arg camera_info_src)"
+  min_car_dimensions: "$(arg min_car_dimensions)"
+  min_person_dimensions: "$(arg min_person_dimensions)"
+  sync_topics: "$(arg sync_topics)"
+  overlap_threshold: "$(arg overlap_threshold)"
+
+range_fusion_visualization_01:
+  objects_src_topic: "/$(arg detected_objects_fusion)"
+
+# safety_channel_perception.launch parameters
+safetyChannelPerception:
+  lidar_euclidean_cluster_detect:
+    points_node: "$(arg points_node)"
+    remove_ground: "$(arg remove_ground)"
+    downsample_cloud: "$(arg downsample_cloud)"
+    leaf_size: "$(arg leaf_size)"
+    cluster_size_min: "$(arg cluster_size_min)"
+    cluster_size_max: "$(arg cluster_size_max)"
+    use_diffnormals: "$(arg use_diffnormals)"
+    pose_estimation: "$(arg pose_estimation)"
+    keep_lanes: "$(arg keep_lanes)"
+    keep_lane_left_distance: "$(arg keep_lane_left_distance)"
+    keep_lane_right_distance: "$(arg keep_lane_right_distance)"
+    max_boundingbox_side: "$(arg max_boundingbox_side)"
+    clip_min_height: "$(arg clip_min_height)"
+    clip_max_height: "$(arg clip_max_height)"
+    output_frame: "$(arg output_frame)"
+    remove_points_upto: "$(arg remove_points_upto)"
+    clustering_distance: "$(arg clustering_distance)"
+    cluster_merge_threshold: "$(arg cluster_merge_threshold)"
+    use_gpu: "$(arg use_gpu)"
+    use_multiple_thres: false
+    clustering_ranges: [15,30,45,60]
+
+# SSMP.launch parameters
+GridMapCreator:
+  filePoint: "$(arg Vector_Map_Folder)point.csv"
+  fileLane: "$(arg Vector_Map_Folder)lane.csv"
+  fileNode: "$(arg Vector_Map_Folder)node.csv"
+  fileDtlane: "$(arg Vector_Map_Folder)dtlane.csv"
+  filePex: "Simulation.pex"
+
+ss_trajplanner_node:
+  trajectory_set_filename: "$(find ss_trajplanner)/data/SSMP_trajectories/SSMPset_2018-1-3--11-58-48.csv"
+  costmap_base_topic: "/costmap_base"
+
+# SSMP.launch rosparams
+use_pex_file: false
+
+# vision_ssd_detect.launch
+vision_ssd_detect:
+  network_definition_file: "$(arg network_definition_file)"
+  pretrained_model_file: "$(arg pretrained_model_file)"
+  use_gpu: "$(arg use_gpu)"
+  score_threshold: "$(arg score_threshold)"
+  gpu_device_id: "$(arg gpu_device_id)"
+  image_raw_node: "$(arg image_src)"
+  image_src: "/$(arg camera)/$(arg image_src)"
+  image_out: "/$(arg image_out)"
+  object_src: "/$(arg camera)/$(arg object_src)"
+
