@@ -1,7 +1,10 @@
 <!-- -->
 <launch>
 
-    <include file="$(find can_vehicle)/launch/vic.launch"/>
+  <arg name="use_hil" default="false" />
+  <arg name="use_ouster" default="false" />
+
+    <include file="$(find can_vehicle)/launch/vic.launch" if="$(arg use_hil)"/>
 
     <env name="ROSCONSOLE_FORMAT" value="[${severity}] [${time}] [${node}]: ${message}"/>
 
@@ -9,9 +12,9 @@
     <arg name="gnss_source" default="RealWorld"/>
     <arg name="camera_source" default="RealWorld"/>
 
-    <param name="sensing/lidar_source" value="$(arg lidar_source)" />
+    <!-- <param name="sensing/lidar_source" value="$(arg lidar_source)" />
     <param name="sensing/gnss_source" value="$(arg gnss_source)" />
-    <param name="sensing/camera_source" value="$(arg gnss_source)" />
+    <param name="sensing/camera_source" value="$(arg gnss_source)" /> -->
 
 
     <arg name="test_automation" default="false"/>
@@ -37,7 +40,7 @@
         <param name="baud" value="9600"/>
     </node>-->
 
-    <include file="$(find ouster_ros)/ouster.launch">
+    <include file="$(find ouster_ros)/ouster.launch" if="$(arg use_ouster)">
         <arg name="sensor_hostname" value="os-122132000155.local"/>
         <arg name="viz" value="false"/>
         <arg name="metadata" value="/home/adeye/ouster-metadata.json"/>
@@ -60,9 +63,9 @@
             respawn="false"
             output="screen"
     >
-        <param name="topic_velocity_current" value="/current_velocity"/>
+        <!-- <param name="topic_velocity_current" value="/current_velocity"/>
         <param name="topic_acceleration_request" value="/acceleration_requested_phy"/>
-        <param name="topic_steering_request" value="/old_steering_requested_phy"/>
+        <param name="topic_steering_request" value="/old_steering_requested_phy"/> -->
     </node>
 
     <node pkg="topic_tools" type="relay" name="points_raw_relay" output="log" args="/os_cloud_node/points /points_raw"/>
