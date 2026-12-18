@@ -1,6 +1,7 @@
 from roslaunch import rlutil, parent, configure_logging
 import rospy
 import time
+import xml.etree.ElementTree as ET
 
 ##@var DEFAULT_WAIT_TIME
 DEFAULT_WAIT_TIME = 0.1
@@ -22,16 +23,26 @@ class FeatureControl:
         configure_logging(self.uuid)
         self.filepath = filepath
         self.launch_args = list(launch_args or [])
-        self.Launch = parent.ROSLaunchParent(self.uuid, self.launch_files())
+        self.Launch = self.create_launch_parent()
         self.FeatureName = feature_name
         self.sleep_time_on_start = sleep_time_on_start
         self.sleep_time_on_stop = sleep_time_on_stop
 
 
-    def launch_files(self):
-        if self.launch_args:
-            return [(self.filepath, list(self.launch_args))]
-        return [self.filepath]
+    def create_launch_parent(self):
+        if not self.launch_args:
+            return parent.ROSLaunchParent(self.uuid, [self.filepath])
+        # Kinetic expects filenames, not (filename, arguments) pairs.
+        # A short XML include passes the arguments without changing the chosen file.
+        launch = ET.Element("launch")
+        include = ET.SubElement(launch, "include", {"file": self.filepath})
+        for assignment in self.launch_args:
+            name, separator, value = assignment.partition(":=")
+            if not separator or not name:
+                raise ValueError("Launch arguments must use name:=value")
+            ET.SubElement(include, "arg", {"name": name, "value": value})
+        wrapper = ET.tostring(launch, encoding="utf-8").decode("utf-8")
+        return parent.ROSLaunchParent(self.uuid, [], roslaunch_strs=[wrapper])
 
     ##A method to start the feature and its parents, and write the status of the name of the feature and of nodes in a log.
     #@param self The object pointer
@@ -39,7 +50,7 @@ class FeatureControl:
         if self.filepath != "":
             self.uuid = rlutil.get_or_generate_uuid(None, False)
             configure_logging(self.uuid)
-            self.Launch = parent.ROSLaunchParent(self.uuid, self.launch_files())
+            self.Launch = self.create_launch_parent()
             self.Launch.start()
             rospy.loginfo("%s: Started feature - %s", rospy.get_name(), self.FeatureName)
             time.sleep(self.sleep_time_on_start)

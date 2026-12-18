@@ -6,6 +6,7 @@
 
 #include <ros/ros.h>
 #include "recovery_gate.h"
+#include "normal_steering_limits.h"
 std::unique_ptr<RecoveryGate> recovery_gate;
 #include <autoware_msgs/ControlCommandStamped.h>
 #include <std_msgs/Bool.h>
@@ -21,7 +22,7 @@ std::string steering_output_topic = "/steering_requested_phy";
 // ===== AD-EYE fault-injection change: physical steering faults =====
 // Autoware and the ros2can DBC both use radians. Degrees are a GUI-only unit.
 
-const double kMaxSteeringAngleRadians = 0.85;
+const double kMaxSteeringAngleRadians = adeye::kNormalSteeringLimitRad;
 
 double steering_offset = 0.0;
 double steering_saturation = 0.0;
@@ -248,11 +249,15 @@ void ctrlCmdCallback(const autoware_msgs::ControlCommandStamped::ConstPtr& contr
 {
     if (recovery_gate && recovery_gate->blocked()) return;
     clearExpiredSteeringFaults();
-    double steering_radians = control_cmd->cmd.steering_angle;
-    steering_radians = std::max(
-        -kMaxSteeringAngleRadians,
-        std::min(steering_radians, kMaxSteeringAngleRadians)
-    );
+    double steering_radians = 0.0;
+    const double requested = control_cmd->cmd.steering_angle;
+    if (!adeye::limitNormalSteering(requested, steering_radians)) {
+        ROS_WARN_THROTTLE(5.0, "Normal steering ignored: the angle is not a finite number");
+        return;
+    }
+    if (std::abs(requested - steering_radians) > 1e-12) {
+        ROS_WARN_THROTTLE(5.0, "Normal steering %.9f rad limited to %.9f rad (35-degree range)", requested, steering_radians);
+    }
 
     double steering_command = steering_radians;
     last_unfaulted_steering = steering_command;
@@ -280,7 +285,7 @@ void ctrlCmdCallback(const autoware_msgs::ControlCommandStamped::ConstPtr& contr
         steering_command += steering_oscillation * std::sin(ros::Time::now().toSec() * 2.0);
     }
 
-    // Final physical boundary: never publish outside the ros2can DBC range.
+    // Keep this normal-command path within the same 35-degree range as the proxy.
     steering_command = std::max(
         -kMaxSteeringAngleRadians,
         std::min(steering_command, kMaxSteeringAngleRadians)

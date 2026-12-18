@@ -5,11 +5,14 @@
   -->
 
   <arg name="enable_gnss_broadcaster" default="false" />
+  <!-- Sensing owns the broadcaster; this switch selects its faulted input. -->
 
   <group>
     <remap from="/points_raw"
            to="/adeye/fault_injection/points_unmodified" />
-    <include file="$(find adeye)/launch/manager_simulation.launch" />
+    <include file="$(find adeye)/launch/manager_simulation.launch">
+      <arg name="gnss_broadcaster_input_topic" value="$(eval '/adeye/fault_injection/fix' if arg('enable_gnss_broadcaster') else '/fix')"/>
+    </include>
   </group>
 
   <node pkg="adeye"
@@ -24,12 +27,4 @@
            value="/adeye/fault_injection/fix" />
   </node>
 
-  <!--
-    Enable only when the simulator publishes sensor_msgs/NavSatFix on /fix and
-    the standard_parallel and map_origin parameters are configured.
-  -->
-  <group if="$(arg enable_gnss_broadcaster)">
-    <remap from="/fix" to="/adeye/fault_injection/fix" />
-    <include file="$(find adeye)/launch/gnss_broadcaster.launch" />
-  </group>
 </launch>

@@ -551,7 +551,7 @@ class CyclistPreviewNode(object):
             try:
                 self.tick()
             except Exception as error:
-                self.ros.logwarn_throttle(5.0, "Cyclist preview update failed: %s", error)
+                self.ros.logwarn_throttle(5.0, "Cyclist preview update failed: %s" % error)
             self.stop_event.wait(0.1)
 
     def stop(self):

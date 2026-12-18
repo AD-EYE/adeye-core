@@ -28,7 +28,7 @@ class FaultLoggerTests(unittest.TestCase):
         self.ros.get_param = lambda name, default=None: self.directory.name if name == "~fault_log_dir" else default
         self.ros.loginfo = lambda *args: None
         self.ros.logwarn = lambda *args: self.warnings.append(args)
-        self.ros.logwarn_throttle = lambda period, *args: self.warnings.append(args)
+        self.ros.logwarn_throttle = lambda period, message: self.warnings.append((message,))
         self.ros.on_shutdown = lambda callback: None
         self.ros.Subscriber = lambda *args, **kwargs: None
         def publisher(topic, *args, **kwargs):

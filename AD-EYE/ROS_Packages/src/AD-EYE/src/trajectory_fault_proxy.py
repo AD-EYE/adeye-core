@@ -307,7 +307,7 @@ class TrajectoryFaultProxy(object):
             data.update(extra)
             self.event_pub.publish(self.String(data=json.dumps(data, allow_nan=False)))
         except Exception as error:
-            self.rospy.logwarn_throttle(10.0, "Could not publish trajectory event: %s", error)
+            self.rospy.logwarn_throttle(10.0, "Could not publish trajectory event: %s" % error)
 
     def publish_path(self, lane, publisher, name):
         # These copies are for RViz only. Never change the planner's Lane message.

@@ -36,12 +36,12 @@ def validate_reset(snapshot, confirmation):
 
 def validate_observations(snapshot):
     """Check standstill and AD off, not whether stored intervention flags cleared."""
-    from vehicle_recovery_monitor import finite_number
+    from vehicle_recovery_monitor import ad_mode_disengaged, finite_number
     speed = snapshot.get("speed_mps")
     if not finite_number(speed) or abs(speed) > 0.1:
         raise ValueError("A usable standstill speed reading is required")
-    if snapshot.get("ad_mode_state") != 0:
-        raise ValueError("Vehicle must report AD mode off (raw value 0)")
+    if ad_mode_disengaged(snapshot.get("ad_mode_state")) is not True:
+        raise ValueError("Vehicle must report AD mode Idle (0) or Not active (2)")
     # Stored intervention flags are reported separately from these checks.
 
 

@@ -16,6 +16,8 @@
   <arg name="enable_manual_recovery" default="false"/>
   <arg name="enable_vehicle_recovery_monitor" default="true"/>
   <arg name="record_physical_commands" default="false"/>
+  <arg name="record_manager_console" default="true"/>
+  <arg name="manager_console_log_directory" default="$(optenv ADEYE_TEST_LOG_DIR $(env HOME)/adeye-test-logs)"/>
   <arg name="enable_physical_fault_timeout" default="true"/>
 
   <include file="$(find adeye)/launch/manager_real_world.launch">
@@ -38,10 +40,13 @@
     <arg name="enable_manual_recovery" value="$(arg enable_manual_recovery)"/>
     <arg name="enable_vehicle_recovery_monitor" value="$(arg enable_vehicle_recovery_monitor)"/>
     <arg name="record_physical_commands" value="$(arg record_physical_commands)"/>
+    <arg name="record_manager_console" value="$(arg record_manager_console)"/>
+    <arg name="manager_console_log_directory" value="$(arg manager_console_log_directory)"/>
     <arg name="enable_physical_fault_timeout" value="$(arg enable_physical_fault_timeout)"/>
     <arg name="steering_producer_output_topic" value="$(eval '/nominal/steering_requested_phy' if arg('enable_steering_proxy') else '/steering_requested_phy')"/>
     <arg name="acceleration_producer_output_topic" value="$(eval '/nominal/acceleration_requested_phy' if arg('enable_acceleration_proxy') else '/acceleration_requested_phy')"/>
     <arg name="enable_default_points_raw_relay" value="$(eval not arg('enable_lidar_path'))"/>
+    <arg name="gnss_broadcaster_input_topic" value="$(eval '/adeye/fault_injection/fix' if arg('enable_gnss_path') else '/fix')"/>
   </include>
 
   <node pkg="adeye" type="SensorFaultInjectionManager.py" name="sensor_fault_injection_manager"
@@ -57,8 +62,4 @@
     <param name="max_lidar_drop_every_n" value="20"/>
     <param name="max_lidar_timestamp_offset_s" value="0.2"/>
   </node>
-  <group if="$(arg enable_gnss_path)">
-    <remap from="/fix" to="/adeye/fault_injection/fix"/>
-    <include file="$(find adeye)/launch/gnss_broadcaster.launch"/>
-  </group>
 </launch>

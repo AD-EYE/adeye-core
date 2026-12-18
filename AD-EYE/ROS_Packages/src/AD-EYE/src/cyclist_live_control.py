@@ -412,7 +412,7 @@ class CyclistLiveControl(object):
             self.events.publish(self.p.String(data=json.dumps(data, allow_nan=False)))
         except Exception as error:
             # A failed log must not interrupt, clear or resume the live test.
-            self.ros.logwarn_throttle(5.0, "Road-user event could not be published: %s", error)
+            self.ros.logwarn_throttle(5.0, "Road-user event could not be published: %s" % error)
 
     def publish_status(self, force=False):
         now = time.time()

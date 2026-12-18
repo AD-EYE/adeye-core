@@ -38,9 +38,28 @@ class ResetPolicyTests(unittest.TestCase):
             manual.validate_reset(sample(reason=reason, fault_entry_reason=reason), True)
 
     def test_missing_motion_or_ad_off_evidence_refuses_reset(self):
-        for changes in [{"speed_mps": None}, {"speed_mps": float("nan")}, {"speed_mps": 1}, {"speed_mps": -1},
-                        {"ad_mode_state": 1}, {"ad_mode_state": 3}, {"ad_mode_state": None}]:
+        changes_to_check = [{"speed_mps": None}, {"speed_mps": float("nan")},
+                            {"speed_mps": 1}, {"speed_mps": -1}]
+        changes_to_check.extend({"ad_mode_state": value} for value in
+                               [1, 3, -1, 0.5, None, False, True, "0", "2", float("nan"), float("inf")])
+        for changes in changes_to_check:
             with self.assertRaises(ValueError): manual.validate_reset(sample(**changes), True)
+
+    def test_idle_and_not_active_allow_reset_without_changing_reported_values(self):
+        for mode in [0, 2]:
+            for reason in manual.SUPPORTED_REASONS:
+                snapshot = sample(ad_mode_state=mode, reason=reason, fault_entry_reason=reason)
+                original = dict(snapshot)
+                manual.validate_reset(snapshot, True)
+                manual.validate_observations(snapshot)
+                self.assertEqual(snapshot, original)
+
+    def test_inactive_ad_mode_does_not_bypass_other_reset_conditions(self):
+        for changes in [{"state": "ENGAGED"}, {"reason": "CAN_SIGNAL_INVALID"},
+                        {"fault_entry_reason": "WHEEL_LOCK_FAILED"}, {"speed_mps": 1},
+                        {"manual_recovery_enabled": False}, {"boot_id": ""}]:
+            with self.assertRaises(ValueError):
+                manual.validate_reset(sample(ad_mode_state=2, **changes), True)
 
     def test_stored_intervention_flags_do_not_prevent_operator_requested_reset(self):
         for field in ["brake_interrupt", "accelerator_interrupt", "steering_interrupt"]:
@@ -334,6 +353,18 @@ class TopicRecoveryTests(unittest.TestCase):
         self.assertIn("FAULT", status["request_blocker"])
         self.assertEqual(status["request_session"], "a" * 32)
 
+    def test_inactive_mode_is_available_but_never_starts_recovery_without_a_click(self):
+        self.node.snapshot = sample(ad_mode_state=2, brake_interrupt=1)
+        self.node.publish_status()
+        status = self.statuses[-1]
+        self.assertTrue(status["can_request"])
+        self.assertEqual(status["request_blocker"], "")
+        self.assertEqual(status["ad_mode_state"], 2)
+        self.assertEqual(self.calls, [])
+        self.node.topic_request(self.message())
+        self.assertEqual(self.calls, [True])
+        self.assertTrue(self.replies[-1]["success"])
+
     def test_latched_requests_never_start_recovery(self):
         message = self.message()
         message._connection_header = {"latching": "1"}
@@ -470,10 +501,10 @@ class PreflightTests(unittest.TestCase):
 
 
 class RequestLifecycleTests(unittest.TestCase):
-    def execute(self, fail_initialization=False):
+    def execute(self, fail_initialization=False, initial_ad_mode=0, restarted_ad_mode=0):
         node = manual.ManualVehicleRecovery.__new__(manual.ManualVehicleRecovery)
         node.lock = threading.RLock(); node.operation_lock = threading.Lock()
-        node.snapshot = sample(); node.phase = "idle"; node.detail = ""; node.token = ""
+        node.snapshot = sample(ad_mode_state=initial_ad_mode); node.phase = "idle"; node.detail = ""; node.token = ""
         node.required = set(); node.pending_gui = set(); node.acks = {}; node.probe_acks = set()
         node.probe_token = ""; node.commands_held = node.restart_required = node.failed_ack = False
         node.String = node.Response = lambda **kwargs: Obj(**kwargs)
@@ -485,7 +516,8 @@ class RequestLifecycleTests(unittest.TestCase):
         components = ["/vi_controller", "/trajectory_fault_proxy"]
         def launch(specification):
             trace.append("launch")
-            node.snapshot = sample(state="INITIALIZING", boot_id="456-new", reason="NONE", fault_entry_reason="NONE")
+            node.snapshot = sample(state="INITIALIZING", boot_id="456-new", reason="NONE", fault_entry_reason="NONE",
+                                   ad_mode_state=restarted_ad_mode)
             return Obj()
         node.launcher = Obj(launch=launch)
         def wait(predicate, action=None, seconds=15.0):
@@ -533,6 +565,27 @@ class RequestLifecycleTests(unittest.TestCase):
         self.assertEqual(node.phase, "failed")
         self.assertEqual(trace[-2:], ["PREPARE", "ABORT"])
         self.assertNotIn("RELEASE", trace)
+
+    def test_inactive_mode_passes_request_preparation_and_reinitialization(self):
+        for initial_mode in [0, 2]:
+            for restarted_mode in [0, 2]:
+                node, result, trace = self.execute(initial_ad_mode=initial_mode, restarted_ad_mode=restarted_mode)
+                self.assertTrue(result.success)
+                self.assertEqual(node.phase, "complete")
+                self.assertEqual(node.snapshot["ad_mode_state"], restarted_mode)
+                self.assertEqual(node.snapshot["state"], "INITIALIZING")
+                self.assertFalse(node.commands_held)
+                self.assertEqual([entry for entry in trace if isinstance(entry, str)],
+                                 ["CHECK", "PREPARE", "kill", "launch", "PREPARE", "INITIALIZE", "RELEASE"])
+
+    def test_active_or_unknown_mode_after_restart_does_not_release_commands(self):
+        for mode in [1, 3, None]:
+            node, result, trace = self.execute(initial_ad_mode=2, restarted_ad_mode=mode)
+            self.assertFalse(result.success)
+            self.assertTrue(node.commands_held)
+            self.assertTrue(node.restart_required)
+            self.assertEqual(node.failed_stage, "initializing")
+            self.assertNotIn("RELEASE", trace)
 
 
 if __name__ == "__main__": unittest.main()

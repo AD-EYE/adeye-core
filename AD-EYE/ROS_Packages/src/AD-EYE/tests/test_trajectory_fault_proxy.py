@@ -337,10 +337,92 @@ class ManagerStartupTests(unittest.TestCase):
                 feature.start()
                 feature.stop()
                 feature.start()
-                expected = [("test.launch", arguments)] if arguments else ["test.launch"]
                 self.assertEqual(roslaunch.parent.ROSLaunchParent.call_count, 3)
                 for call in roslaunch.parent.ROSLaunchParent.call_args_list:
-                    self.assertEqual(call.args, ("test_uuid", expected))
+                    if not arguments:
+                        self.assertEqual(call.args, ("test_uuid", ["test.launch"]))
+                        self.assertEqual(call.kwargs, {})
+                    else:
+                        self.assertEqual(call.args, ("test_uuid", []))
+                        wrappers = call.kwargs["roslaunch_strs"]
+                        self.assertEqual(len(wrappers), 1)
+                        include = ET.fromstring(wrappers[0]).find("include")
+                        self.assertEqual(include.get("file"), "test.launch")
+                        self.assertEqual({arg.get("name"): arg.get("value") for arg in include.findall("arg")},
+                                         {"enable_trajectory_proxy": "true"})
+
+    def test_kinetic_filename_loading_and_xml_wrapper_survive_stop_and_start(self):
+        loaded, parents = [], []
+        class KineticParent:
+            def __init__(self, run_id, roslaunch_files, roslaunch_strs=None):
+                self.files = roslaunch_files
+                self.xml = roslaunch_strs or []
+                self.stopped = False
+                parents.append(self)
+
+            def start(self):
+                for filename in self.files:
+                    # This is the Kinetic formatting step that failed on the PX2.
+                    "loading config file %s" % filename
+                    loaded.append((filename, {}))
+                for wrapper in self.xml:
+                    include = ET.fromstring(wrapper).find("include")
+                    loaded.append((include.get("file"),
+                                   {arg.get("name"): arg.get("value") for arg in include.findall("arg")}))
+
+            def shutdown(self):
+                self.stopped = True
+
+        roslaunch = mock.Mock()
+        roslaunch.parent.ROSLaunchParent = KineticParent
+        roslaunch.rlutil.get_or_generate_uuid.return_value = "test_uuid"
+        with mock.patch.dict(sys.modules, {"roslaunch": roslaunch, "rospy": mock.Mock()}):
+            module = load_source("feature_control_kinetic_test", "FeatureControl.py")
+            for enabled in (False, True):
+                for filename in (os.path.join(PACKAGE, "launch", "my_motion_planning.launch"),
+                                 os.path.join(PACKAGE, "template_launch_files", "rp_my_motion_planning.launch")):
+                    feature = module.FeatureControl(filename, "Motion_Planning", 0, 0,
+                        launch_args=["enable_trajectory_proxy:=true"] if enabled else None)
+                    feature.start()
+                    first = feature.Launch
+                    feature.stop()
+                    self.assertTrue(first.stopped)
+                    feature.start()
+                    self.assertIsNot(feature.Launch, first)
+                    for selected, arguments in loaded[-2:]:
+                        self.assertEqual(selected, filename)
+                        root = ET.parse(selected).getroot()
+                        default = root.find("arg[@name='enable_trajectory_proxy']").get("default")
+                        self.assertEqual(arguments.get("enable_trajectory_proxy", default), "true" if enabled else "false")
+                        remap = next(group.find("remap") for group in root.findall("group")
+                                     if group.find("remap[@from='/final_waypoints']") is not None)
+                        target = eval(remap.get("to")[7:-1], {"__builtins__": {}, "arg": lambda name: enabled})
+                        self.assertEqual(target, "/nominal/final_waypoints" if enabled else "/final_waypoints")
+                        self.assertEqual(root.find("node[@name='pure_pursuit']").findall("remap"), [])
+        self.assertTrue(all(isinstance(filename, str) for instance in parents for filename in instance.files))
+
+    def test_wrapper_keeps_paths_and_argument_values_with_spaces_or_xml_characters(self):
+        roslaunch = mock.Mock()
+        filename = '/custom launch/plans & tests/"route".launch'
+        arguments = ["enable_trajectory_proxy:=true", 'label:=left & right "test"', "empty:=", "expression:=a:=b"]
+        with mock.patch.dict(sys.modules, {"roslaunch": roslaunch, "rospy": mock.Mock()}):
+            module = load_source("feature_control_xml_test", "FeatureControl.py")
+            module.FeatureControl(filename, "Motion_Planning", launch_args=arguments)
+            call = roslaunch.parent.ROSLaunchParent.call_args
+            self.assertEqual(call.args[1], [])
+            include = ET.fromstring(call.kwargs["roslaunch_strs"][0]).find("include")
+            self.assertEqual(include.get("file"), filename)
+            self.assertEqual({arg.get("name"): arg.get("value") for arg in include.findall("arg")},
+                             dict(item.split(":=", 1) for item in arguments))
+
+    def test_bad_launch_arguments_are_reported_before_starting_a_parent(self):
+        roslaunch = mock.Mock()
+        with mock.patch.dict(sys.modules, {"roslaunch": roslaunch, "rospy": mock.Mock()}):
+            module = load_source("feature_control_bad_argument_test", "FeatureControl.py")
+            for argument in ("enable_trajectory_proxy", ":=true"):
+                with self.assertRaisesRegex(ValueError, "name:=value"):
+                    module.FeatureControl("test.launch", "Motion_Planning", launch_args=[argument])
+            roslaunch.parent.ROSLaunchParent.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -135,7 +135,8 @@ class InputTests(unittest.TestCase):
         n = self.node
         n.lock = threading.RLock()
         n.params = {}
-        n.rospy = Obj(Time=Stamp, set_param=lambda key, value: n.params.update({key: value}))
+        n.logs = []
+        n.rospy = Obj(Time=Stamp, set_param=lambda key, value: n.params.update({key: value}), loginfo=n.logs.append)
         n.tf = Obj(LookupException=LookupError, ConnectivityException=ConnectionError,
                    ExtrapolationException=RuntimeError)
         n.frame = "map"
@@ -399,6 +400,99 @@ class InputTests(unittest.TestCase):
         self.node.control_enabled = True
         self.node.goal = pose(0)
         self.node.control_limit(self.node.status())
+
+    def test_release_logs_show_new_goal_waiting_receipts_and_confirmation_once(self):
+        n = self.node
+        self.start_stop()
+        n.goal_callback(pose(100))
+        self.assertIn("goal 2 received", n.logs[-1])
+        status = n.status()
+        self.assertEqual(n.control_limit(status), -1)
+        n.log_release_state(status, True)
+        self.assertIn("publishing=release(-1)", n.logs[-1])
+        self.assertIn("confirmed=False", n.logs[-1])
+        self.assertIn("/vehicle_controller", n.logs[-1])
+        count = len(n.logs)
+        for _ in range(50):
+            status = n.status()
+            self.assertEqual(n.control_limit(status), -1)
+            n.log_release_state(status, True)
+        self.assertEqual(len(n.logs), count)
+        for component in n.release_components.copy():
+            n.release_ack(Obj(data=json.dumps(dict(component=component, phase="released", release_id=n.release_id))))
+        status = n.status()
+        self.assertIsNone(n.control_limit(status))
+        n.log_release_state(status, False)
+        self.assertIn("confirmed=True waiting=none", n.logs[-1])
+        self.assertIn("publishing=none", n.logs[-1])
+
+    def test_release_logs_show_input_and_ad_waits_without_changing_commands(self):
+        n = self.node
+        self.start_stop()
+        n.goal_callback(pose(100))
+        n.pose = None
+        status = n.status()
+        old_limit = n.speed_profile.limit
+        n.control_limit(status)
+        n.log_release_state(status, False)
+        self.assertIn("new_goal_pending=True", n.logs[-1])
+        self.assertNotIn("input_issues=none", n.logs[-1])
+        self.assertEqual(n.speed_profile.limit, old_limit)
+        n.pose = pose(0)
+        status = n.status()
+        self.assertEqual(n.control_limit(status), -1)
+        n.ad["state"] = "ENABLED"
+        n.log_release_state(status, False)
+        self.assertIn("ad=ENABLED", n.logs[-1])
+        self.assertIn("publishing=none", n.logs[-1])
+        n.ad["state"] = "ENGAGED"
+        n.log_release_state(status, True)
+        self.assertIn("publishing=release(-1)", n.logs[-1])
+
+    def test_consumer_logs_ignore_changing_values_but_show_phase_or_limit_changes(self):
+        n = self.node
+        self.start_stop()
+        for phase, active in [("controller_output", True), ("released", False), ("blocked_recovery", False)]:
+            n.consumer_status(self.consumer(phase=phase, active=active))
+            status = n.status()
+            n.control_limit(status)
+            n.log_release_state(status, True)
+            self.assertIn("phase=" + phase, n.logs[-1])
+            count = len(n.logs)
+            for value in range(50):
+                reading = json.loads(self.consumer(phase=phase, active=active).data)
+                reading["acceleration_mps2"] = value
+                n.consumer_status(Obj(data=json.dumps(reading)))
+                status = n.status()
+                n.control_limit(status)
+                n.log_release_state(status, True)
+            self.assertEqual(len(n.logs), count)
+
+    def test_goal_rejection_is_logged_once_and_still_preserves_goal(self):
+        n = self.node
+        previous = n.goal
+        n.recovery_hold = True
+        for _ in range(10):
+            n.goal_callback(pose(100))
+        self.assertEqual(len(n.logs), 1)
+        self.assertIn("recovery is active", n.logs[-1])
+        self.assertIs(n.goal, previous)
+        n.recovery_hold = False
+        n.goal_callback(pose(float("nan")))
+        self.assertIn("invalid pose", n.logs[-1])
+        self.assertIs(n.goal, previous)
+
+    def test_goal_without_previous_stop_still_logs_normal_control_once(self):
+        n = self.node
+        n.control_enabled = True
+        n.goal_callback(pose(100))
+        status = n.status()
+        self.assertIsNone(n.control_limit(status))
+        n.log_release_state(status, False)
+        self.assertIn("new_goal_pending=False stop_requested=False release=none", n.logs[-1])
+        count = len(n.logs)
+        n.log_release_state(status, False)
+        self.assertEqual(len(n.logs), count)
 
     def test_nearby_goal_does_not_latch_zero_cap_while_stationary(self):
         n = self.node; n.control_enabled = True; n.speed.twist.linear.x = 0
@@ -915,6 +1009,22 @@ class LaunchModeTests(unittest.TestCase):
 
 
 class FreshnessSourceTests(unittest.TestCase):
+    def test_controller_release_logs_are_one_shot_and_cleared_on_stop_or_recovery(self):
+        text = self.read("adeye-core/AD-EYE/ROS_Packages/src/AD-EYE/src/vehicle_controller.cpp")
+        release = self.block(text, 'if (msg->data == -1.0)')
+        first_release = self.block(release, 'if (has_goal_speed_limit_)')
+        self.assertIn('goal_release_target_log_ = goal_release_output_log_ = 1', first_release)
+        self.assertEqual(release.count('ROS_INFO('), 1)
+        target = self.block(text, 'void velocityRequestedCallback(')
+        self.assertIn('goal_release_target_log_ == 1', target)
+        self.assertIn('linear_speed_target_ > 0.0 ? 0 : 2', target)
+        output = self.block(text, 'void sendAcceleration(double req)')
+        self.assertIn('goal_release_output_log_ == 1', output)
+        self.assertIn('req > 0.0 ? 0 : 2', output)
+        for body in [self.block(text, 'void clearForRecovery()'),
+                     self.block(self.block(text, 'void goalSpeedLimitCallback('), 'if (!has_goal_speed_limit_)')]:
+            self.assertIn('goal_release_target_log_ = goal_release_output_log_ = 0', body)
+
     def test_scenario_protections_still_precede_goal_stop_and_report_each_block(self):
         text = self.read("adeye-core/AD-EYE/ROS_Packages/src/AD-EYE/src/vehicle_controller.cpp")
         body = self.block(text, "void updatePID()")

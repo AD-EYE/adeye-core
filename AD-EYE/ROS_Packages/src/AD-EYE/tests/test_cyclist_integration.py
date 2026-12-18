@@ -62,12 +62,28 @@ class IntegrationWiringTests(unittest.TestCase):
                                  "start", "pause", "resume", "reset"))):
             for suffix in suffixes:
                 self.assertIn("/adeye/" + component + "/" + suffix, self.remaps)
+        missing = []
         for source in ("src/vehicle_controller.cpp", "include/recovery_gate.h", "include/cyclist_speed_control.h",
+                       "include/goal_stop_release_ack.h", "include/fault_availability.h",
                        "src/recorded_acceleration_fault_proxy.cpp", "src/fault_injections/FaultInjectionManager.py"):
             names = re.findall(r'"(/[^"\n]+)"', self.read(source))
             for name in names:
                 if name.startswith(("/adeye/", "/vehicle_", "/move_base_simple/", "/switch_", "/fault_log")):
-                    self.assertIn(name, self.remaps, (source, name))
+                    if name not in self.remaps:
+                        missing.append((source, name))
+        self.assertEqual(missing, [], "Connections missing test-only names: %r" % missing)
+
+    def test_recovery_release_and_availability_connections_have_separate_test_names(self):
+        expected = {
+            "/adeye/vehicle_recovery_probe": PREFIX + "recovery_probe",
+            "/adeye/goal_stop_release_request": PREFIX + "goal_release_request",
+            "/adeye/goal_stop_release_ack": PREFIX + "goal_release_ack",
+            "/adeye/goal_stop_consumer_status": PREFIX + "goal_consumer_status",
+            "/adeye/fault_availability_control": PREFIX + "availability_control",
+            "/adeye/fault_availability_state": PREFIX + "availability_state",
+        }
+        self.assertEqual({name: self.remaps.get(name) for name in expected}, expected)
+        self.assertEqual(len(set(self.remaps.values())), len(self.remaps))
 
     def test_test_restart_behavior_is_not_added_to_live_launches(self):
         self.assertEqual(self.nodes["controller"].get("respawn"), "true")

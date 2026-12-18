@@ -25,7 +25,9 @@ class GnssBroadcaster:
         self.pose = PoseStamped()
 
         # self.gnss_sub = rospy.Subscriber('/gnss_pose_simulink', PoseStamped, self.gnssSimulinkCallback)
-        self.gnss_sub = rospy.Subscriber('/fix', NavSatFix, self.gnssCallback)
+        # The manager selects the normal fix or the sensor-fault output before Sensing starts.
+        input_topic = rospy.get_param('~input_topic', '/fix')
+        self.gnss_sub = rospy.Subscriber(input_topic, NavSatFix, self.gnssCallback)
         self.gnss_pub = rospy.Publisher('/gnss_pose', PoseStamped, queue_size=1)
         self.initialpose_pub = rospy.Publisher('/initialpose', PoseWithCovarianceStamped, queue_size=1)
 

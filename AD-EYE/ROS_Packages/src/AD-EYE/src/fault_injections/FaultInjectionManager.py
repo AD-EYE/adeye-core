@@ -239,7 +239,7 @@ class FaultInjectionManager:
                     self._warn_fault_log_error(error)
 
     def _warn_fault_log_error(self, error):
-        rospy.logwarn_throttle(5.0, "Fault log file could not be written; ROS logging continues: %s", error)
+        rospy.logwarn_throttle(5.0, "Fault log file could not be written; ROS logging continues: %s" % error)
 
     def _publish_fault_log_message(self, line):
         topic_message = String()
@@ -249,7 +249,7 @@ class FaultInjectionManager:
                 publisher.publish(topic_message)
             except rospy.ROSException as error:
                 if not rospy.is_shutdown():
-                    rospy.logwarn_throttle(5.0, "Fault log topic could not be published: %s", error)
+                    rospy.logwarn_throttle(5.0, "Fault log topic could not be published: %s" % error)
         if not rospy.is_shutdown():
             rospy.loginfo(line)
 

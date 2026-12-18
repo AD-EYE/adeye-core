@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AD-EYE Manager Command Builder</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #edf2f7; color: #233346; font: 14px/1.5 Arial, sans-serif; }
+    button, input, textarea { font: inherit; }
+    button { cursor: pointer; }
+    button:focus, input:focus, textarea:focus { outline: 3px solid #80b6ed; outline-offset: 2px; }
+    button:disabled { cursor: default; opacity: .6; }
+    .page { max-width: 1280px; margin: auto; padding: 28px 24px; }
+    .eyebrow { color: #197164; font-size: 11px; font-weight: bold; letter-spacing: 1.8px; }
+    h1 { margin: 3px 0 6px; font-size: 27px; line-height: 1.25; }
+    h2 { font-size: 16px; margin: 0; }
+    p { margin: 5px 0; }
+    .muted { color: #607087; }
+    .top, .toolbar, .tabs, .command-heading { display: flex; align-items: center; flex-wrap: wrap; }
+    .top { justify-content: space-between; margin-bottom: 20px; }
+    .pill { border: 1px solid #b6d6cc; border-radius: 20px; padding: 5px 12px; color: #176f5e; background: #e7f4ed; font-size: 12px; }
+    .toolbar { padding: 14px 18px; background: #fff; border: 1px solid #d5deea; border-radius: 12px; margin-bottom: 18px; }
+    .toolbar-title { margin-right: auto; padding: 4px 12px 4px 0; }
+    .button { border: 1px solid #c8d3e2; background: #fff; color: #30455f; border-radius: 7px; padding: 7px 13px; margin: 3px 0 3px 7px; }
+    .button:hover { background: #eff5fb; }
+    .primary { color: #fff; background: #146c60; border-color: #146c60; }
+    .primary:hover { background: #0e574d; }
+    .workspace { display: flex; align-items: flex-start; }
+    .settings { flex: 1 1 680px; min-width: 0; }
+    .summary { flex: 0 0 280px; margin-left: 18px; background: #fff; border: 1px solid #d5deea; border-radius: 12px; padding: 18px; }
+    .tabs { margin-bottom: 14px; }
+    .tab { padding: 9px 16px; border: 1px solid #c8d3e2; background: #fff; color: #53647b; }
+    .tab:first-child { border-radius: 7px 0 0 7px; }
+    .tab:last-child { border-radius: 0 7px 7px 0; margin-left: -1px; }
+    .tab.selected { background: #18374e; border-color: #18374e; color: #fff; }
+    .cards { display: flex; flex-wrap: wrap; margin: 0 -7px; }
+    .card-slot { width: 50%; min-width: 0; padding: 0 7px 14px; }
+    .card { border: 1px solid #d5deea; border-radius: 10px; background: #fff; overflow: hidden; }
+    .card h2 { padding: 12px 15px; border-bottom: 1px solid #e6ecf3; font-size: 14px; background: #fafcfe; }
+    .setting { display: flex; align-items: center; justify-content: space-between; padding: 12px 15px; border-bottom: 1px solid #edf1f6; cursor: pointer; }
+    .setting:last-child { border-bottom: 0; }
+    .setting:hover { background: #f6f9fc; }
+    .label { flex: 1 1 auto; min-width: 0; padding-right: 12px; }
+    .label-title { display: block; font-size: 13px; font-weight: bold; }
+    .parameter { display: block; font: 10px/1.5 Consolas, monospace; color: #69798c; overflow-wrap: break-word; word-wrap: break-word; word-break: break-word; }
+    .toggle { flex: 0 0 43px; width: 43px; height: 24px; position: relative; }
+    .toggle input { position: absolute; width: 100%; height: 100%; margin: 0; opacity: 0; z-index: 1; cursor: pointer; }
+    .track { display: block; width: 43px; height: 24px; border-radius: 15px; background: #b6c1ce; border: 1px solid #aab8c7; }
+    .track:before { content: ''; display: block; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; background: #fff; border-radius: 50%; }
+    .toggle input:checked + .track { background: #168273; border-color: #168273; }
+    .toggle input:checked + .track:before { left: 22px; }
+    .toggle input:focus + .track { outline: 3px solid #80b6ed; outline-offset: 2px; }
+    .hint { padding: 10px 15px; color: #607087; font-size: 12px; border-top: 1px solid #edf1f6; }
+    .small-input { padding: 12px 15px; border-top: 1px solid #edf1f6; }
+    .small-input label { display: block; font-size: 12px; font-weight: bold; margin-bottom: 6px; }
+    .small-input input { width: 100%; min-width: 0; border: 1px solid #c8d3e2; border-radius: 5px; padding: 7px; }
+    .small-input .muted { font-size: 11px; margin-top: 6px; }
+    .summary h2 { font-size: 15px; }
+    .summary-section { padding-top: 12px; margin-top: 12px; border-top: 1px solid #e6ecf3; }
+    .summary-label { font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: #718198; }
+    .summary-value { margin: 4px 0; font-weight: bold; }
+    .summary ul { margin: 6px 0 0; padding-left: 18px; font-size: 12px; }
+    .summary li { margin: 3px 0; }
+    .command-box { padding: 18px; border-radius: 12px; background: #fff; border: 1px solid #d5deea; margin-top: 4px; }
+    .command-heading { justify-content: space-between; margin-bottom: 10px; }
+    textarea { display: block; width: 100%; min-height: 140px; resize: vertical; border: 1px solid #d0dbe8; border-radius: 7px; padding: 13px; background: #f5f8fc; color: #24405b; font: 12px/1.7 Consolas, monospace; overflow-wrap: break-word; word-break: break-all; }
+    .command-note { font-size: 12px; margin-top: 9px; }
+    #notice { min-height: 21px; margin-top: 8px; font-size: 12px; color: #285d78; }
+    #command-error { color: #a32132; font-size: 12px; }
+    .off-label { font-size: 11px; color: #7d8999; margin-right: 8px; }
+    .badge { display: inline-block; font-size: 10px; padding: 1px 5px; border-radius: 4px; color: #865f20; background: #fff0d3; margin-top: 4px; }
+    [hidden] { display: none !important; }
+    @media (max-width: 1000px) {
+      .workspace { flex-direction: column; }
+      .settings { flex: none; width: 100%; }
+      .summary { flex: none; width: 100%; margin: 0 0 16px; }
+      .summary-section { display: inline-block; vertical-align: top; width: 48%; padding-right: 12px; }
+    }
+    @media (max-width: 600px) {
+      .page { padding: 18px 12px; }
+      h1 { font-size: 23px; }
+      .top .pill { margin-top: 12px; }
+      .card-slot { width: 100%; }
+      .toolbar { padding: 10px; }
+      .toolbar-title { width: 100%; }
+      .toolbar .button { margin-left: 0; margin-right: 6px; }
+      .summary-section { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="top">
+      <div>
+        <div class="eyebrow">AD-EYE / TEST SETUP</div>
+        <h1>Manager command builder</h1>
+        <p class="muted">Choose features, copy the command, then run it in your Ubuntu terminal.</p>
+      </div>
+      <span class="pill">Command preview only</span>
+    </header>
+    <noscript>Enable JavaScript in this browser to use the switches and generate a command.</noscript>
+    <div class="toolbar">
+      <div class="toolbar-title"><strong>Quick setup</strong><br><span class="muted">Same starting choices as the terminal menu</span></div>
+      <button type="button" class="button" id="preset-base">Base only</button>
+      <button type="button" class="button" id="preset-defaults">Menu defaults</button>
+      <button type="button" class="button primary" id="preset-all">Everything</button>
+    </div>
+    <div class="workspace">
+      <main class="settings">
+        <nav class="tabs" aria-label="Settings view">
+          <button type="button" class="tab selected" id="tab-detailed" aria-pressed="true">All parameters</button>
+          <button type="button" class="tab" id="tab-panels" aria-pressed="false">By panel</button>
+        </nav>
+        <div id="detailed-view" class="cards"></div>
+        <div id="panels-view" class="cards" hidden></div>
+      </main>
+      <aside class="summary" aria-label="Setup summary">
+        <h2>Selected setup</h2>
+        <div class="summary-section"><div class="summary-label">Command inputs</div><div class="summary-value" id="input-summary"></div></div>
+        <div class="summary-section"><div class="summary-label">Enabled features</div><ul id="enabled-summary"></ul></div>
+        <div class="summary-section"><div class="summary-label">Always included</div><p class="muted">Test Configuration, Other commands, Fault Guide and Live Topic Viewer need no extra switch.</p></div>
+        <div class="summary-section" id="replay-summary" hidden><div class="summary-label">Separate bag playback</div><p class="muted">Remap each selected recorded input:</p><div id="replay-remaps" class="parameter"></div></div>
+        <div class="summary-section" id="random-summary" hidden><p class="muted">Select and schedule the actual fault in Foxglove after launch. Random panels use the selected fault backends.</p></div>
+      </aside>
+    </div>
+    <section class="command-box" aria-label="Generated command">
+      <div class="command-heading"><h2>Your launch command</h2><button type="button" class="button primary" id="copy-command">Copy command</button></div>
+      <label for="command" class="muted">Editable preview &mdash; one line when copied</label>
+      <textarea id="command" rows="6" wrap="soft" spellcheck="false"></textarea>
+      <div id="command-error" role="alert"></div>
+      <div id="notice" role="status" aria-live="polite"></div>
+      <p class="muted command-note">Changing a switch rebuilds this preview. Nothing is launched or saved; reopening this file restores menu defaults.</p>
+    </section>
+  </div>
+  <script id="builder-script">
+/* ES5 syntax and built-in browser features keep this usable in older Ubuntu browsers. */
+(function (root) {
+  'use strict';
+  var switches = [
+    ['enable_steering_proxy', 'Steering proxy', 'Actuator faults and proxies'],
+    ['enable_acceleration_proxy', 'Acceleration proxy', 'Actuator faults and proxies'],
+    ['enable_steering_faults', 'Steering faults', 'Actuator faults and proxies'],
+    ['enable_acceleration_faults', 'Acceleration faults', 'Actuator faults and proxies'],
+    ['enable_lidar_path', 'LiDAR fault path', 'Sensor and trajectory faults'],
+    ['enable_gnss_path', 'GNSS fault path', 'Sensor and trajectory faults'],
+    ['enable_trajectory_proxy', 'Trajectory proxy', 'Sensor and trajectory faults'],
+    ['enable_cyclist_preview', 'Road-user preview', 'Scenarios and goal stop'],
+    ['enable_cyclist_control', 'Road-user live controls', 'Scenarios and goal stop'],
+    ['enable_goal_stop_monitor', 'Goal-stop information monitor', 'Scenarios and goal stop'],
+    ['enable_goal_stop', 'Automatic goal stopping', 'Scenarios and goal stop'],
+    ['enable_manual_recovery', 'Manual software recovery', 'Recovery'],
+    ['record_physical_commands', 'Record physical commands', 'Recording'],
+    ['use_recorded_steering', 'Use replay steering', 'Live / replay inputs'],
+    ['use_recorded_acceleration', 'Use replay acceleration', 'Live / replay inputs'],
+    ['enable_physical_fault_timeout', 'Automatic actuator-fault expiry', 'Actuator faults and proxies'],
+    ['enable_vehicle_recovery_monitor', 'Recovery information monitor', 'Recovery']
+  ];
+  var panels = [
+    ['steering', 'Steering Faults', ['enable_steering_proxy', 'enable_steering_faults']],
+    ['acceleration', 'Acceleration Faults', ['enable_acceleration_proxy', 'enable_acceleration_faults']],
+    ['lidar', 'GNSS + LiDAR Faults - LiDAR', ['enable_lidar_path']],
+    ['gnss', 'GNSS + LiDAR Faults - GNSS', ['enable_gnss_path']],
+    ['trajectory', 'Trajectory Faults', ['enable_trajectory_proxy']],
+    ['preview', 'Road-user Scenarios - Preview', ['enable_cyclist_preview']],
+    ['live', 'Road-user Scenarios - Live', ['enable_cyclist_control']],
+    ['delay', 'Random Delay Faults', []],
+    ['progress', 'Random Goal Progress Faults', ['enable_goal_stop_monitor']],
+    ['goal-info', 'Goal Stop - Information only', ['enable_goal_stop_monitor']],
+    ['goal-stop', 'Goal Stop - Automatic stopping', ['enable_goal_stop']],
+    ['recovery', 'Vehicle Recovery', ['enable_manual_recovery', 'enable_vehicle_recovery_monitor']]
+  ];
+  var defaultOn = ['enable_steering_proxy', 'enable_acceleration_proxy', 'enable_steering_faults',
+    'enable_acceleration_faults', 'enable_lidar_path', 'enable_gnss_path', 'enable_trajectory_proxy'];
+
+  function preset(mode) {
+    var result = { random_delay: mode === 'all', random_progress: mode === 'all',
+      record_manager_console: true, manager_console_log_directory: '' };
+    switches.forEach(function (item) { result[item[0]] = false; });
+    result.enable_physical_fault_timeout = true;
+    result.enable_vehicle_recovery_monitor = true;
+    if (mode !== 'base') { defaultOn.forEach(function (key) { result[key] = true; }); }
+    if (mode === 'all') {
+      ['enable_cyclist_preview', 'enable_cyclist_control', 'enable_goal_stop_monitor',
+        'enable_goal_stop', 'enable_manual_recovery'].forEach(function (key) { result[key] = true; });
+    }
+    return result;
+  }
+
+  function dependencies(state) {
+    var added = [];
+    ['steering', 'acceleration'].forEach(function (axis) {
+      var proxy = 'enable_' + axis + '_proxy';
+      if ((state['enable_' + axis + '_faults'] || state['use_recorded_' + axis]) && !state[proxy]) {
+        state[proxy] = true;
+        added.push(proxy);
+      }
+    });
+    if ((state.enable_goal_stop || state.random_progress) && !state.enable_goal_stop_monitor) {
+      state.enable_goal_stop_monitor = true;
+      added.push('enable_goal_stop_monitor');
+    }
+    return added;
+  }
+
+  function panelEnabled(state, panel) {
+    if (panel[0] === 'delay') { return state.random_delay; }
+    if (panel[0] === 'progress') { return state.random_progress; }
+    return panel[2].every(function (key) { return state[key]; });
+  }
+
+  function setPanel(state, panel, enabled) {
+    if (panel[0] === 'delay') { state.random_delay = enabled; }
+    else if (panel[0] === 'progress') {
+      state.random_progress = enabled;
+      if (enabled) { state.enable_goal_stop_monitor = true; }
+    } else { panel[2].forEach(function (key) { state[key] = enabled; }); }
+    return dependencies(state);
+  }
+
+  function shellQuote(value) {
+    if (/[\r\n\x00]/.test(value)) { throw new Error('Use a folder path on one line.'); }
+    return "'" + value.replace(/'/g, "'\"'\"'") + "'";
+  }
+
+  function command(state) {
+    var parts = ['roslaunch adeye manager_real_world_configured.launch'];
+    switches.forEach(function (item) { parts.push(item[0] + ':=' + (state[item[0]] ? 'true' : 'false')); });
+    parts.push('record_manager_console:=' + (state.record_manager_console ? 'true' : 'false'));
+    if (state.manager_console_log_directory) {
+      parts.push(shellQuote('manager_console_log_directory:=' + state.manager_console_log_directory));
+    }
+    return parts.join(' ');
+  }
+
+  root.ManagerCommandBuilder = { switches: switches, panels: panels, preset: preset,
+    dependencies: dependencies, panelEnabled: panelEnabled, setPanel: setPanel, command: command };
+  if (typeof document === 'undefined') { return; }
+  var state = preset('defaults');
+  var controls = [];
+  var panelControls = [];
+  var byId = function (id) { return document.getElementById(id); };
+  function element(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) { node.className = className; }
+    if (text) { node.textContent = text; }
+    return node;
+  }
+  function card(parent, title) {
+    var slot = element('div', 'card-slot');
+    var content = element('section', 'card');
+    content.appendChild(element('h2', '', title));
+    slot.appendChild(content);
+    parent.appendChild(slot);
+    return content;
+  }
+  function toggle(parent, title, parameter, onChange, gps) {
+    var row = element('label', 'setting');
+    var text = element('span', 'label');
+    text.appendChild(element('span', 'label-title', title));
+    text.appendChild(element('span', 'parameter', parameter));
+    if (gps) { text.appendChild(element('span', 'badge', 'GPS required')); }
+    var control = element('span', 'toggle');
+    var input = element('input');
+    input.type = 'checkbox';
+    input.setAttribute('aria-label', title);
+    input.onchange = function () { onChange(input.checked); };
+    control.appendChild(input);
+    control.appendChild(element('span', 'track'));
+    row.appendChild(text);
+    row.appendChild(control);
+    parent.appendChild(row);
+    return input;
+  }
+  function refresh(added) {
+    controls.forEach(function (control) { control.input.checked = !!state[control.key]; });
+    panelControls.forEach(function (control) { control.input.checked = panelEnabled(state, control.panel); });
+    byId('input-summary').textContent = 'Steering: ' + (state.use_recorded_steering ? 'Replay' : 'Live') +
+      ' / Acceleration: ' + (state.use_recorded_acceleration ? 'Replay' : 'Live');
+    var list = byId('enabled-summary');
+    while (list.firstChild) { list.removeChild(list.firstChild); }
+    switches.forEach(function (item) {
+      if (state[item[0]]) { list.appendChild(element('li', '', item[1])); }
+    });
+    if (state.record_manager_console) { list.appendChild(element('li', '', 'Save manager console output')); }
+    byId('replay-summary').hidden = !state.use_recorded_steering && !state.use_recorded_acceleration;
+    var remaps = [];
+    ['steering', 'acceleration'].forEach(function (axis) {
+      if (state['use_recorded_' + axis]) { remaps.push('/' + axis + '_requested_phy:=/replay/' + axis + '_requested_phy'); }
+    });
+    byId('replay-remaps').textContent = remaps.join(' ');
+    byId('random-summary').hidden = !state.random_delay && !state.random_progress;
+    byId('log-directory').value = state.manager_console_log_directory;
+    byId('command-error').textContent = '';
+    byId('copy-command').disabled = false;
+    try { byId('command').value = command(state); }
+    catch (error) {
+      byId('command').value = '';
+      byId('command-error').textContent = error.message;
+      byId('copy-command').disabled = true;
+    }
+    byId('notice').textContent = added && added.length ? 'Required setting kept ON: ' + added.join(', ') +
+      '. Turn off its dependent faults/replay or goal features first to disable it.' : '';
+  }
+
+  var groups = {};
+  switches.concat([['record_manager_console', 'Save manager console output', 'Recording']]).forEach(function (item) {
+    if (!groups[item[2]]) { groups[item[2]] = card(byId('detailed-view'), item[2]); }
+    var input = toggle(groups[item[2]], item[1], item[0], function (checked) {
+      state[item[0]] = checked;
+      refresh(dependencies(state));
+    }, item[0] === 'enable_gnss_path');
+    input.id = 'switch-' + item[0];
+    controls.push({ key: item[0], input: input });
+  });
+  groups['Actuator faults and proxies'].appendChild(element('div', 'hint',
+    'Faults and replay inputs need their axis proxy. Fault expiry uses the duration entered in the fault panel.'));
+  groups['Live / replay inputs'].appendChild(element('div', 'hint',
+    'OFF selects live input. ON selects the corresponding /replay input; play the bag separately.'));
+  var logFolder = element('div', 'small-input');
+  var folderLabel = element('label', '', 'Console log folder (Ubuntu path)');
+  folderLabel.htmlFor = 'log-directory';
+  var folderInput = element('input');
+  folderInput.id = 'log-directory';
+  folderInput.type = 'text';
+  folderInput.placeholder = 'Default: ~/adeye-test-logs';
+  folderInput.oninput = function () { state.manager_console_log_directory = folderInput.value; refresh(); };
+  logFolder.appendChild(folderLabel);
+  logFolder.appendChild(folderInput);
+  logFolder.appendChild(element('p', 'muted',
+    'Leave empty to use the launch default (ADEYE_TEST_LOG_DIR or ~/adeye-test-logs). This saves manager.py output; use ROS logs or the full-console script for sibling nodes.'));
+  groups.Recording.appendChild(logFolder);
+  var panelGroups = {};
+  panels.forEach(function (panel) {
+    var group = ['goal-info', 'goal-stop', 'recovery'].indexOf(panel[0]) >= 0 ? 'Supporting panels' : 'Fault and scenario panels';
+    if (!panelGroups[group]) { panelGroups[group] = card(byId('panels-view'), group); }
+    var input = toggle(panelGroups[group], panel[1], panel[2].join(', ') || 'Selected fault backends; no extra launch switch', function (checked) {
+      refresh(setPanel(state, panel, checked));
+    }, panel[0] === 'gnss');
+    input.id = 'panel-' + panel[0];
+    panelControls.push({ panel: panel, input: input });
+  });
+  panelGroups['Supporting panels'].appendChild(element('div', 'hint',
+    'Other commands, Test Configuration, Fault Guide and Live Topic Viewer are always available. Shared switches affect both views. Input and recording settings are in All parameters.'));
+  ['base', 'defaults', 'all'].forEach(function (mode) {
+    byId('preset-' + mode).onclick = function () { state = preset(mode); refresh(); };
+  });
+  ['detailed', 'panels'].forEach(function (view) {
+    byId('tab-' + view).onclick = function () {
+      ['detailed', 'panels'].forEach(function (name) {
+        byId(name + '-view').hidden = name !== view;
+        byId('tab-' + name).className = 'tab' + (name === view ? ' selected' : '');
+        byId('tab-' + name).setAttribute('aria-pressed', name === view ? 'true' : 'false');
+      });
+    };
+  });
+  byId('copy-command').onclick = function () {
+    var input = byId('command');
+    input.focus();
+    input.select();
+    input.setSelectionRange(0, input.value.length);
+    var copied = false;
+    try { copied = document.execCommand('copy'); } catch (ignore) { /* Leave text selected for manual copy. */ }
+    byId('notice').textContent = copied ? 'Command copied. Paste it into your Ubuntu terminal.' : 'Command selected. Press Ctrl+C to copy.';
+  };
+  refresh();
+}(this));
+  </script>
+</body>
+</html>

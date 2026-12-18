@@ -111,8 +111,13 @@ class ManagerModeMenuTests(unittest.TestCase):
 
     def test_every_emitted_switch_is_supported_by_the_configured_launch(self):
         root = ET.parse(os.path.join(PACKAGE, "launch", "fault_injection", "manager_real_world_configured.launch")).getroot()
-        names = {node.get("name") for node in root.findall("arg")}
-        self.assertEqual(set(self.flags(self.run_menu(args=["--all"]))), names)
+        defaults = {node.get("name"): node.get("default") for node in root.findall("arg")}
+        # The menu keeps the launcher's automatic console-recording settings.
+        recorder_options = {"record_manager_console", "manager_console_log_directory"}
+        self.assertEqual(set(self.flags(self.run_menu(args=["--all"]))), set(defaults) - recorder_options)
+        self.assertEqual(defaults["record_manager_console"], "true")
+        self.assertEqual(defaults["manager_console_log_directory"],
+                         "$(optenv ADEYE_TEST_LOG_DIR $(env HOME)/adeye-test-logs)")
 
     def test_script_contains_only_shell_builtin_commands(self):
         # Even with no ROS installed, every menu path must finish without running a process.

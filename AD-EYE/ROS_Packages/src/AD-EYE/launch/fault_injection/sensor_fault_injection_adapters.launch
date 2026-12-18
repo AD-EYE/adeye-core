@@ -7,6 +7,8 @@
 
   <arg name="gnss_input_topic" default="/fix" />
   <arg name="lidar_input_topic" default="/os_cloud_node/points" />
+  <!-- This standalone adapter keeps its /fix remapping, regardless of earlier manager settings. -->
+  <param name="/gnss_broadcaster/input_topic" value="/fix"/>
 
   <node pkg="adeye"
         type="SensorFaultInjectionManager.py"
@@ -18,7 +20,7 @@
     <param name="lidar_output_topic" value="/adeye/fault_injection/points" />
   </node>
 
-  <!-- Existing broadcaster, unchanged, now receives the faulty GNSS fix. -->
+  <!-- The broadcaster receives the faulted GNSS fix through this remapping. -->
   <group>
     <remap from="/fix" to="/adeye/fault_injection/fix" />
     <include file="$(find adeye)/launch/gnss_broadcaster.launch" />

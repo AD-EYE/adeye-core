@@ -422,13 +422,14 @@ catkin_install_python(PROGRAMS
   src/manual_vehicle_recovery.py
   src/record_physical_commands.py
   src/make_synthetic_steering_bag.py
-  src/fault_injections/fault_test.py
-  src/fault_injections/fault_test_all.py
-  src/fault_injections/steering_saturation_experiment.py
   src/fault_injections/SensorFaultInjectionManager.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 
+install(PROGRAMS sh/capture_console.py sh/launch_manager_real_world_with_log.sh
+  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/sh)
+install(FILES sh/manager_command_builder.html
+  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/sh)
 # Feature list used by the configuration monitor; it does not change car settings.
 install(FILES src/test_feature_registry.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 install(FILES src/fault_availability.py src/fault_availability_coordinator.py DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
@@ -450,6 +451,8 @@ endforeach()
 configure_file(src/cyclist_live_control.py ${CATKIN_DEVEL_PREFIX}/${CATKIN_PACKAGE_BIN_DESTINATION}/cyclist_live_control.py COPYONLY)
 
 if(CATKIN_ENABLE_TESTING)
+  add_executable(test_normal_steering_limits tests/test_normal_steering_limits.cpp)
+  add_test(NAME test_normal_steering_limits COMMAND test_normal_steering_limits)
   catkin_add_gtest(test_goal_stop_acceleration tests/test_goal_stop_acceleration.cpp)
   add_executable(test_goal_stop_release_ack tests/test_goal_stop_release_ack.cpp)
   target_include_directories(test_goal_stop_release_ack BEFORE PRIVATE tests/goal_stop_stubs)

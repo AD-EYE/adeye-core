@@ -525,7 +525,10 @@ private:
     {
         if (recovery_gate_ && recovery_gate_->blocked()) return;
         if (!valueAllowed(message->data)) {
-            enterInhibited("nominal steering outside configured bounds");
+            std::ostringstream reason;
+            reason << std::setprecision(17) << "nominal steering outside configured bounds: received "
+                   << message->data << " rad; allowed +/- " << max_angle_rad_ << " rad";
+            enterInhibited(reason.str());
             return;
         }
         latest_input_ = message->data;

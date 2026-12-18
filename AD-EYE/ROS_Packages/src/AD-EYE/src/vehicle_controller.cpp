@@ -6,6 +6,7 @@
 
 #include <ros/ros.h>
 #include "recovery_gate.h"
+#include "normal_steering_limits.h"
 std::unique_ptr<RecoveryGate> recovery_gate;
 #include <geometry_msgs/TwistStamped.h>
 #include <std_msgs/Float64.h>
@@ -265,6 +266,13 @@ public:
         linear_speed_target_ = msg->twist.linear.x;
         angular_speed_target_ = msg->twist.angular.z;
 
+        if (goal_release_target_log_ == 1 ||
+            (goal_release_target_log_ == 2 && linear_speed_target_ > 0.0)) {
+            ROS_INFO("Goal-stop release: planner target=%.3f m/s; current speed=%.3f m/s",
+                     linear_speed_target_, linear_speed_current_);
+            goal_release_target_log_ = linear_speed_target_ > 0.0 ? 0 : 2;
+        }
+
         // updatePID applies the goal-stop speed limit before passing the target to the controller.
     }
 
@@ -372,6 +380,8 @@ public:
                 linear_speed_target_ = 0.0;
                 goal_stop_acceleration_.reset();
                 accelPIDController.resetForRecovery();
+                goal_release_target_log_ = goal_release_output_log_ = 1;
+                ROS_INFO("Goal-stop release: controller cleared stop limit; target reset to zero, waiting for planner input");
             }
             has_goal_speed_limit_ = false;
             goal_speed_limit_ = 0.0;
@@ -386,6 +396,7 @@ public:
         if (!has_goal_speed_limit_) {
             goal_stop_acceleration_.reset();
             accelPIDController.resetForRecovery();
+            goal_release_target_log_ = goal_release_output_log_ = 0;
         }
         goal_speed_limit_ = has_goal_speed_limit_
             ? std::min(goal_speed_limit_, msg->data) : msg->data;
@@ -439,6 +450,12 @@ private:
     }
 
     void sendAcceleration(double req) {
+        if (!has_goal_speed_limit_ && (goal_release_output_log_ == 1 ||
+            (goal_release_output_log_ == 2 && req > 0.0))) {
+            ROS_INFO("Goal-stop release: controller request=%.3f m/s2; target=%.3f m/s; current speed=%.3f m/s",
+                     req, linear_speed_target_, linear_speed_current_);
+            goal_release_output_log_ = req > 0.0 ? 0 : 2;
+        }
         if (cyclist_) { cyclist_->acceleration = req; cyclist_->have_output = true; }
         if (goal_stop_enabled_ && has_goal_speed_limit_) {
             // The separate goal-stop controller produced this request; it bypasses faults.
@@ -482,7 +499,13 @@ private:
 
     void sendSteeringAngle(double req) {
         std_msgs::Float64 msg;
-        msg.data = req;
+        if (!adeye::limitNormalSteering(req, msg.data)) {
+            ROS_WARN_THROTTLE(5.0, "Normal steering ignored: the angle is not a finite number");
+            return;
+        }
+        if (std::abs(req - msg.data) > 1e-12) {
+            ROS_WARN_THROTTLE(5.0, "Normal steering %.9f rad limited to %.9f rad (35-degree range)", req, msg.data);
+        }
         pub_steering_angle.publish(msg);
     }
 
@@ -490,7 +513,7 @@ private:
         using namespace std;
 
         static const double WHEELBASE = 2.984;
-        static const double MAX_STEERING_ANGLE = 0.85;
+        static const double MAX_STEERING_ANGLE = adeye::kNormalSteeringLimitRad;
         static const double MAX_STEERING_TAN = tan(MAX_STEERING_ANGLE);
 
         double steer_ag_req = 0.0;
@@ -520,6 +543,7 @@ public:
         linear_speed_target_ = angular_speed_target_ = 0.0;
         accelPIDController.resetForRecovery();
         has_goal_speed_limit_ = false; goal_speed_limit_ = 0.0;
+        goal_release_target_log_ = goal_release_output_log_ = 0;
         goal_stop_acceleration_.reset();
         if (goal_release_ack_) goal_release_ack_->reset();
         const std::string cancelled = active_acceleration_fault;
@@ -535,6 +559,9 @@ private:
     double angular_speed_current_;
 
     bool goal_stop_enabled_ = false;
+    // Log the first reading after release, and the first positive value if it comes later.
+    int goal_release_target_log_ = 0;
+    int goal_release_output_log_ = 0;
     bool has_goal_speed_limit_ = false;
     double goal_speed_limit_ = 0.0;
     GoalStopAcceleration goal_stop_acceleration_;

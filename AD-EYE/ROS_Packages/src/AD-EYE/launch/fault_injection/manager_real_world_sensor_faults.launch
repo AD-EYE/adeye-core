@@ -39,6 +39,7 @@
     <arg name="steering_producer_output_topic" value="$(eval '/nominal/steering_requested_phy' if arg('enable_steering_faults') else '/steering_requested_phy')" />
     <arg name="acceleration_producer_output_topic" value="$(eval '/nominal/acceleration_requested_phy' if arg('enable_acceleration_faults') else '/acceleration_requested_phy')" />
     <arg name="enable_default_points_raw_relay" value="false" />
+    <arg name="gnss_broadcaster_input_topic" value="$(arg faulted_gnss_topic)" />
   </include>
 
   <node pkg="adeye"
@@ -57,9 +58,4 @@
     <param name="max_lidar_timestamp_offset_s" value="$(arg max_lidar_timestamp_offset_s)" />
   </node>
 
-  <!-- Existing GNSS conversion, now consuming the faulted NavSatFix stream. -->
-  <group>
-    <remap from="/fix" to="$(arg faulted_gnss_topic)" />
-    <include file="$(find adeye)/launch/gnss_broadcaster.launch" />
-  </group>
 </launch>

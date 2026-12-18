@@ -36,6 +36,23 @@ def assess(**changes):
 
 
 class RecoveryPolicyTests(unittest.TestCase):
+    def test_ad_mode_values_follow_dbc_without_treating_unknown_as_inactive(self):
+        for value in [0, 2]:
+            self.assertIs(recovery.ad_mode_disengaged(value), True)
+        self.assertIs(recovery.ad_mode_disengaged(1), False)
+        for value in [3, -1, 0.5, None, False, True, "0", "2", float("nan"), float("inf")]:
+            self.assertIsNone(recovery.ad_mode_disengaged(value))
+
+    def test_not_active_has_the_same_disengaged_assessment_as_idle(self):
+        idle = assess(ad_mode_state=0)
+        inactive = assess(ad_mode_state=2)
+        self.assertTrue(inactive["observed_conditions"]["ad_disengaged_from_cached_signal"])
+        self.assertEqual(inactive["observed_conditions"], idle["observed_conditions"])
+        self.assertEqual(inactive["blockers"], idle["blockers"])
+        self.assertEqual(inactive["assessment_state"], idle["assessment_state"])
+        self.assertEqual(inactive["observations"]["ad_mode_state"], 2)
+        self.assert_read_only(inactive)
+
     def assert_read_only(self, result):
         self.assertTrue(result["assessment_only"])
         for field in ["recovery_actions_implemented", "recovery_enabled",

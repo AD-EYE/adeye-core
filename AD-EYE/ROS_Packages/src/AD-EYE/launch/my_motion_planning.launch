@@ -36,7 +36,7 @@
     <param name="car_length" type="double" value="$(arg length)" />
     <arg name="wheelBaseLength" default="2.984"/>
     <arg name="turningRadius" default="1.0"/> <!-- The original value was 5.2-->
-    <arg name="maxSteerAngle" default="0.8"/> <!-- The original value was 0.45-->
+    <arg name="maxSteerAngle" default="0.6108652381980153"/> <!-- 35 degrees, in radians. -->
 
     <arg name="steeringDelay" default="1.2"/>
     <arg name="minPursuiteDistance" default="3.0"/>

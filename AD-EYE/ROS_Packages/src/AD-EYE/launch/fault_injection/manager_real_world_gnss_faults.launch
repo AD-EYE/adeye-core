@@ -27,6 +27,7 @@
       <arg name="test_configuration_profile" value="$(arg test_configuration_profile)"/>
         <arg name="record_physical_commands" value="$(arg record_physical_commands)"/>
         <arg name="use_recorded_inputs" value="$(arg use_recorded_inputs)"/>
+        <arg name="gnss_broadcaster_input_topic" value="$(arg faulted_gnss_topic)"/>
 
         <arg name="enable_steering_proxy" value="false"/>
         <arg name="enable_acceleration_proxy" value="false"/>
@@ -49,9 +50,4 @@
         <param name="max_gnss_bias_m" value="$(arg max_gnss_bias_m)"/>
     </node>
 
-    <!-- Convert only the faulted NavSatFix stream into /gnss_pose. -->
-    <group>
-        <remap from="/fix" to="$(arg faulted_gnss_topic)"/>
-        <include file="$(find adeye)/launch/gnss_broadcaster.launch"/>
-    </group>
 </launch>

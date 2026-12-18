@@ -22,6 +22,7 @@ class LiveTests(unittest.TestCase):
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.p = self.fixture.node
+        self.p.ros.logwarn_throttle.side_effect = lambda period, message: None
         self.fixture.ready()
         self.fixture.response_inputs()
         self.live = CyclistLiveControl(self.p)
@@ -280,7 +281,7 @@ class LiveTests(unittest.TestCase):
         self.assertTrue(self.reply()["confirmed"])
         self.assertEqual(len(self.commands()), 1)
         self.assertEqual(self.commands()[0]["action"], "start")
-        self.p.ros.logwarn_throttle.assert_called()
+        self.p.ros.logwarn_throttle.assert_called_once_with(5.0, "Road-user event could not be published: event connection closed")
 
     def test_bad_event_snapshot_is_warning_only_and_does_not_clear_or_interrupt(self):
         self.start()

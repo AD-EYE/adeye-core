@@ -20,6 +20,13 @@ def finite_number(value):
             not math.isnan(value) and not math.isinf(value))
 
 
+def ad_mode_disengaged(value):
+    """DBC: 0 is Idle, 1 is Active, and 2 is Not active."""
+    if not finite_number(value) or value not in (0, 1, 2):
+        return None
+    return value in (0, 2)
+
+
 def classify_fault(reason):
     if reason in DRIVER_INTERVENTION_REASONS:
         return "DRIVER_INTERVENTION_CANDIDATE"
@@ -93,8 +100,7 @@ def assess_recovery(snapshot, input_age_s=None, now=None, input_timeout_s=2.0,
     speed = snapshot["speed_mps"]
     conditions = result["observed_conditions"]
     conditions["stationary_from_cached_speed"] = None if speed is None else abs(speed) <= stopped_speed_mps
-    conditions["ad_disengaged_from_cached_signal"] = (
-        snapshot["ad_mode_state"] == 0 if snapshot["ad_mode_state"] in (0, 1) else None)
+    conditions["ad_disengaged_from_cached_signal"] = ad_mode_disengaged(snapshot["ad_mode_state"])
     for field in ["brake_interrupt", "accelerator_interrupt", "steering_interrupt"]:
         conditions[field + "_clear_from_cached_signal"] = snapshot[field] == 0 if snapshot[field] in (0, 1) else None
     conditions["vehicle_allows_ad_from_cached_signal"] = (

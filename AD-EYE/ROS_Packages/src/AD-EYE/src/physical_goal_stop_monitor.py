@@ -361,9 +361,11 @@ class PhysicalGoalStopMonitor(object):
     def goal_callback(self, message):
         with self.lock:
             if getattr(self, "recovery_hold", False):
+                self.log_change("goal_rejected", "recovery", "RViz goal ignored: recovery is active")
                 return
             if not self.valid_pose(message):
                 self.goal_error = "INVALID_GOAL"
+                self.log_change("goal_rejected", "invalid", "RViz goal ignored: invalid pose")
                 return
             self.goal_error = None
             self.goal = copy.deepcopy(message)
@@ -374,6 +376,40 @@ class PhysicalGoalStopMonitor(object):
             self.goal_id += 1
             self.progress.reset()
             self.new_goal_pending = True
+            self.log_change("goal", self.goal_id, "goal %s received; checking release of the previous stop" % self.goal_id)
+
+    def log_change(self, key, value, text):
+        # Ignore repeated readings so these messages stay readable in the console.
+        if not hasattr(self, "release_log_values"):
+            self.release_log_values = {}
+        if self.release_log_values.get(key) != value:
+            self.release_log_values[key] = value
+            self.rospy.loginfo("Goal-stop: " + text)
+
+    def log_release_state(self, status, publish_limit):
+        if self.goal is None and not (self.release_id or self.speed_profile.limit is not None):
+            return
+        ad = self.ad.get("state", "UNKNOWN") if self.ad else "UNKNOWN"
+        waiting = tuple(status["release_waiting_for"])
+        issues = tuple(status["input_issues"])
+        state = (self.goal_id, self.new_goal_pending, bool(status["would_request_stop"]),
+                 self.release_id, self.release_pending, waiting, issues, ad,
+                 bool(getattr(self, "recovery_hold", False)), publish_limit)
+        self.log_change("release", state,
+            "goal=%s new_goal_pending=%s stop_requested=%s release=%s confirmed=%s waiting=%s "
+            "input_issues=%s ad=%s recovery=%s publishing=%s" %
+            (self.goal_id, self.new_goal_pending, status["would_request_stop"],
+             self.release_id or "none", status["release_confirmed"],
+             ",".join(waiting) or "none", ",".join(issues) or "none",
+             ad, bool(getattr(self, "recovery_hold", False)),
+             ("release(-1)" if self.release_id and self.release_pending else "stop limit")
+             if publish_limit else "none"))
+        for report in status["consumer_reports"]:
+            component = report["component"]
+            value = (self.release_id, report["phase"], report["limit_active"])
+            self.log_change("consumer:" + component, value,
+                "%s phase=%s limit_active=%s acceleration=%s" %
+                (component, report["phase"], report["limit_active"], report.get("acceleration_mps2")))
 
     def release_ack(self, message):
         """Receipt information only. Missing replies never start or stop the car."""
@@ -677,6 +713,7 @@ class PhysicalGoalStopMonitor(object):
                     if limit == -1.0 and self.release_pub is not None:
                         self.release_pub.publish(self.String(data=self.release_id))
                     self.limit_pub.publish(self.Float64(data=limit))
+                self.log_release_state(message, publish_limit)
             self.pub.publish(self.String(data=json.dumps(message, allow_nan=False)))
             self.shutdown.wait(1.0 / self.rate)
 

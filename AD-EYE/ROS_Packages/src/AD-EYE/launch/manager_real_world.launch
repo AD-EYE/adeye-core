@@ -10,6 +10,9 @@
 
     <arg name="lidar_source" default="RealWorld"/>
     <arg name="gnss_source" default="RealWorld"/>
+    <arg name="gnss_broadcaster_input_topic" default="/fix"/>
+    <!-- Sensing starts the only GNSS broadcaster after the map settings load. -->
+    <param name="/gnss_broadcaster/input_topic" value="$(arg gnss_broadcaster_input_topic)"/>
     <arg name="camera_source" default="RealWorld"/>
     <!-- Turn this relay off when another node, such as the LiDAR fault node,
          publishes /points_raw. -->
@@ -18,6 +21,12 @@
     <arg name="record_physical_commands" default="false"/>
     <arg name="physical_command_bag_directory" default="/media/Ubuntu/rosbag_recording"/>
     <arg name="physical_command_bag_prefix" default="physical_commands"/>
+    <!-- Copy the manager process's console output to a dated text file. -->
+    <arg name="record_manager_console" default="false"/>
+    <arg name="manager_console_log_directory" default="$(optenv ADEYE_TEST_LOG_DIR $(env HOME)/adeye-test-logs)"/>
+    <arg name="manager_console_prefix" value="" unless="$(arg record_manager_console)"/>
+    <arg name="manager_console_prefix" if="$(arg record_manager_console)"
+         value="python &quot;$(find adeye)/sh/capture_console.py&quot; --directory &quot;$(arg manager_console_log_directory)&quot; --prefix manager --"/>
     <!-- Physical-car fault tests use live steering and acceleration commands
          by default. To use a rosbag, set the corresponding recorded option
          to true and rename these topics during playback:
@@ -104,7 +113,7 @@
     <arg name="recorded_steering_topic" default="/replay/steering_requested_phy"/>
     <arg name="steering_proxy_publish_rate_hz" default="20.0"/>
     <arg name="steering_proxy_max_input_age_s" default="0.3"/>
-    <!-- 35 degrees, expressed in radians. Applies to steering faults. -->
+    <!-- 35 degrees, expressed in radians. Matches normal steering and steering faults. -->
     <arg name="steering_proxy_max_angle_rad" default="0.6108652381980153"/>
     <arg name="steering_proxy_max_offset_rad" default="0.6108652381980153"/>
     <arg name="steering_proxy_min_saturation_rad" default="0.017453292519943295"/>
@@ -138,6 +147,7 @@
             name="manager"
             respawn="false"
             output="screen"
+            launch-prefix="$(arg manager_console_prefix)"
     >
         <!-- Read the car's actual speed and steering from the CAN interface. -->
         <param name="enable_trajectory_proxy" value="$(arg enable_trajectory_proxy)"/>

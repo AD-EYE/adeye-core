@@ -15,11 +15,17 @@
     <remap from="/adeye/acceleration_output_inhibit" to="/cyclist_validation/inhibit"/>
     <remap from="/adeye/goal_stop_speed_limit" to="/cyclist_validation/goal_limit"/>
     <remap from="/adeye/goal_stop_acceleration" to="/cyclist_validation/goal_acceleration"/>
+    <remap from="/adeye/goal_stop_release_request" to="/cyclist_validation/goal_release_request"/>
+    <remap from="/adeye/goal_stop_release_ack" to="/cyclist_validation/goal_release_ack"/>
+    <remap from="/adeye/goal_stop_consumer_status" to="/cyclist_validation/goal_consumer_status"/>
     <remap from="/adeye/enable_manual_recovery" to="/cyclist_validation/recovery_enabled"/>
     <remap from="/adeye/vehicle_recovery_token" to="/cyclist_validation/recovery_token"/>
     <remap from="/adeye/vehicle_recovery_control" to="/cyclist_validation/recovery_control"/>
+    <remap from="/adeye/vehicle_recovery_probe" to="/cyclist_validation/recovery_probe"/>
     <remap from="/adeye/vehicle_recovery_ack" to="/cyclist_validation/recovery_ack"/>
     <remap from="/adeye/enable_fault_availability" to="/cyclist_validation/availability_enabled"/>
+    <remap from="/adeye/fault_availability_control" to="/cyclist_validation/availability_control"/>
+    <remap from="/adeye/fault_availability_state" to="/cyclist_validation/availability_state"/>
     <remap from="/adeye/cyclist_control/retained" to="/cyclist_validation/retained"/>
     <remap from="/adeye/cyclist_control/controller_request" to="/cyclist_validation/controller_request"/>
     <remap from="/adeye/cyclist_control/controller_status" to="/cyclist_validation/controller_status"/>

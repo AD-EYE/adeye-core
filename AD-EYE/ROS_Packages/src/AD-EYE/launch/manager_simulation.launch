@@ -4,6 +4,8 @@
     
     <arg name="lidar_source" default="Simulation"/>
     <arg name="gnss_source" default="Simulation"/>
+    <arg name="gnss_broadcaster_input_topic" default="/fix"/>
+    <param name="/gnss_broadcaster/input_topic" value="$(arg gnss_broadcaster_input_topic)"/>
     <arg name="camera_source" default="Simulation"/>
     
     <param name="sensing/lidar_source" value="$(arg lidar_source)" />

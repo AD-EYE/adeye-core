@@ -234,13 +234,13 @@ class SensorFaultInjectionManager:
 
         if self.enable_gnss and gnss_age > self.sensor_input_timeout_s:
             rospy.logwarn_throttle(
-                5.0, "GNSS data has %s for %.1f s; diagnostic only",
-                "not arrived" if not gnss_seen else "not updated", gnss_age,
+                5.0, "GNSS data has %s for %.1f s; diagnostic only" %
+                ("not arrived" if not gnss_seen else "not updated", gnss_age),
             )
         if self.enable_lidar and lidar_age > self.sensor_input_timeout_s:
             rospy.logwarn_throttle(
-                5.0, "LiDAR data has %s for %.1f s; diagnostic only",
-                "not arrived" if not lidar_seen else "not updated", lidar_age,
+                5.0, "LiDAR data has %s for %.1f s; diagnostic only" %
+                ("not arrived" if not lidar_seen else "not updated", lidar_age),
             )
 
     def _publish_status(self, event, fault, active, value, detail, limits=None, hard_limits=None):
