@@ -3,3 +3,5 @@
 *.sh text eol=lf
 *.bash text eol=lf
 *.launch text eol=lf
+# Patch context can contain a space on an otherwise empty line.
+*.patch text eol=lf whitespace=-blank-at-eol

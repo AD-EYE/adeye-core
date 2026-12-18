@@ -1,0 +1,400 @@
+diff --git a/waypoint_follower/CMakeLists.txt b/waypoint_follower/CMakeLists.txt
+index 91103cbc35e112709687b6a7a2f916088b5e6b29..18caab04f1394fdc80d2477329bc2a9260e9804e 100644
+--- a/waypoint_follower/CMakeLists.txt
++++ b/waypoint_follower/CMakeLists.txt
+@@ -134,6 +134,13 @@ install(DIRECTORY launch/
+         PATTERN ".svn" EXCLUDE)
+ 
+ if (CATKIN_ENABLE_TESTING)
++    find_program(PURE_PURSUIT_TEST_PYTHON NAMES python3)
++    if(PURE_PURSUIT_TEST_PYTHON)
++        add_test(NAME test_pure_pursuit_path_regression
++            COMMAND ${PURE_PURSUIT_TEST_PYTHON}
++                ${CMAKE_CURRENT_SOURCE_DIR}/test/test_pure_pursuit_path_regression.py
++                --compiler ${CMAKE_CXX_COMPILER})
++    endif()
+     find_package(rostest REQUIRED)
+     add_rostest_gtest(test-twist_gate test/test_twist_gate.test test/src/test_twist_gate.cpp  nodes/twist_gate/twist_gate.cpp)
+     add_dependencies(test-twist_gate ${catkin_EXPORTED_TARGETS})
+diff --git a/waypoint_follower/nodes/pure_pursuit/pure_pursuit_core.cpp b/waypoint_follower/nodes/pure_pursuit/pure_pursuit_core.cpp
+index 07fdd09ca23192b683421f555a26d4eb42727f03..427b52233de4b161480c0b29b8b16a1eebe70b1e 100644
+--- a/waypoint_follower/nodes/pure_pursuit/pure_pursuit_core.cpp
++++ b/waypoint_follower/nodes/pure_pursuit/pure_pursuit_core.cpp
+@@ -15,6 +15,7 @@
+  */
+ 
+ #include "pure_pursuit_core.h"
++#include <cmath>
+ 
+ namespace waypoint_follower
+ {
+@@ -98,12 +99,31 @@ void PurePursuitNode::run()
+     publishControlCommandStamped(can_get_curvature, kappa);
+     //node_status_publisher_ptr_->NODE_ACTIVATE();
+     //node_status_publisher_ptr_->CHECK_RATE("/topic/rate/vehicle/slow",8,5,1,"topic vehicle_cmd publish rate low.");
+-    // for visualization with Rviz
+-    pub11_.publish(displayNextWaypoint(pp_.getPoseOfNextWaypoint()));
++    // Draw target markers only after a target has been found.
++    if (can_get_curvature)
++    {
++      pub11_.publish(displayNextWaypoint(pp_.getPoseOfNextWaypoint()));
++      pub12_.publish(displayNextTarget(pp_.getPoseOfNextTarget()));
++      pub15_.publish(displayTrajectoryCircle(
++          waypoint_follower::generateTrajectoryCircle(pp_.getPoseOfNextTarget(), pp_.getCurrentPose())));
++    }
++    else
++    {
++      ROS_WARN_THROTTLE(5.0, "Pure pursuit has no usable target; publishing zero commands");
++      // Remove the previous path's markers instead of leaving them in RViz.
++      visualization_msgs::Marker marker;
++      marker.header.frame_id = "map";
++      marker.pose.orientation.w = 1.0;
++      marker.id = 0;
++      marker.action = visualization_msgs::Marker::DELETE;
++      marker.ns = "next_waypoint_marker";
++      pub11_.publish(marker);
++      marker.ns = "next_target_marker";
++      pub12_.publish(marker);
++      marker.ns = "trajectory_circle_marker";
++      pub15_.publish(marker);
++    }
+     pub13_.publish(displaySearchRadius(pp_.getCurrentPose().position, pp_.getLookaheadDistance()));
+-    pub12_.publish(displayNextTarget(pp_.getPoseOfNextTarget()));
+-    pub15_.publish(displayTrajectoryCircle(
+-        waypoint_follower::generateTrajectoryCircle(pp_.getPoseOfNextTarget(), pp_.getCurrentPose())));
+     std_msgs::Float32 angular_gravity_msg;
+     angular_gravity_msg.data = computeAngularGravity(computeCommandVelocity(), kappa);
+     pub16_.publish(angular_gravity_msg);
+@@ -164,15 +184,33 @@ double PurePursuitNode::computeCommandVelocity() const
+ 
+ double PurePursuitNode::computeCommandAccel() const
+ {
++  const auto waypoints = pp_.getCurrentWaypoints();
++  // This calculation needs a second waypoint.
++  if (waypoints.size() < 2)
++  {
++    ROS_WARN_THROTTLE(5.0,
++        "Pure pursuit needs two waypoints to calculate acceleration; using zero");
++    return 0.0;
++  }
+   const geometry_msgs::Pose current_pose = pp_.getCurrentPose();
+-  const geometry_msgs::Pose target_pose = pp_.getCurrentWaypoints().at(1).pose.pose;
++  const geometry_msgs::Pose target_pose = waypoints.at(1).pose.pose;
+ 
+   // v^2 - v0^2 = 2ax
+   const double x =
+       std::hypot(current_pose.position.x - target_pose.position.x, current_pose.position.y - target_pose.position.y);
++  if (!std::isfinite(x) || x <= 1e-6)
++  {
++    ROS_WARN_THROTTLE(5.0, "Pure pursuit acceleration distance is zero or invalid; using zero");
++    return 0.0;
++  }
+   const double v0 = current_linear_velocity_;
+   const double v = computeCommandVelocity();
+   const double a = (v * v - v0 * v0) / (2 * x);
++  if (!std::isfinite(a))
++  {
++    ROS_WARN_THROTTLE(5.0, "Pure pursuit acceleration calculation is invalid; using zero");
++    return 0.0;
++  }
+   return a;
+ }
+ 
+diff --git a/waypoint_follower/test/src/pure_pursuit_path_regression.cpp.in b/waypoint_follower/test/src/pure_pursuit_path_regression.cpp.in
+new file mode 100644
+index 0000000000000000000000000000000000000000..1cb41cc031caa67d9a7923f95cd8366bc72f81c7
+--- /dev/null
++++ b/waypoint_follower/test/src/pure_pursuit_path_regression.cpp.in
+@@ -0,0 +1,206 @@
++// Message/publisher stand-ins surround actual methods loaded from the source files.
++// No ROS master, planner, CAN connection or car is started by this test.
++#include <cmath>
++#include <iostream>
++#include <limits>
++#include <memory>
++#include <stdexcept>
++#include <string>
++#include <vector>
++#define ROS_INFO(...) ((void)0)
++#define ROS_INFO_STREAM(...) ((void)0)
++#define ROS_WARN(...) ((void)0)
++#define ROS_WARN_STREAM(...) ((void)0)
++#define ROS_WARN_THROTTLE(...) ((void)0)
++namespace ros {
++struct Time { static Time now() { return Time(); } };
++struct Rate { explicit Rate(int) {} void sleep() {} };
++int iterations = 0;
++bool ok() { return iterations-- > 0; }
++void spinOnce() {}
++}
++struct Header { ros::Time stamp; std::string frame_id; };
++namespace geometry_msgs {
++struct Point { double x=0, y=0, z=0; };
++struct Pose { Point position; struct { double x=0, y=0, z=0, w=0; } orientation; };
++struct PoseStamped { Header header; Pose pose; };
++struct Twist { Point linear, angular; };
++struct TwistStamped { Header header; Twist twist; };
++}
++namespace autoware_msgs {
++struct Waypoint { geometry_msgs::PoseStamped pose; geometry_msgs::TwistStamped twist; };
++struct Lane { std::vector<Waypoint> waypoints; };
++using LaneConstPtr = std::shared_ptr<const Lane>;
++struct ControlCommandStamped {
++    Header header;
++    struct { double linear_velocity=0, linear_acceleration=0, steering_angle=0; } cmd;
++};
++}
++namespace std_msgs { struct Float32 { double data=0; }; }
++namespace visualization_msgs {
++struct Marker {
++    enum { ADD=0, DELETE=2 };
++    Header header;
++    std::string ns;
++    int id=0, action=ADD;
++    geometry_msgs::Pose pose;
++};
++}
++struct Publisher {
++    mutable std::vector<visualization_msgs::Marker> markers;
++    mutable std::vector<geometry_msgs::TwistStamped> twists;
++    mutable std::vector<autoware_msgs::ControlCommandStamped> controls;
++    void publish(const visualization_msgs::Marker& m) const { markers.push_back(m); }
++    void publish(const geometry_msgs::TwistStamped& m) const { twists.push_back(m); }
++    void publish(const autoware_msgs::ControlCommandStamped& m) const { controls.push_back(m); }
++    void publish(const std_msgs::Float32&) const {}
++};
++struct Health {
++    void NODE_ACTIVATE() {}
++    template<typename... T> void CHECK_RATE(T...) {}
++};
++namespace waypoint_follower {
++double getPlaneDistance(const geometry_msgs::Point& a, const geometry_msgs::Point& b) {
++    return std::hypot(a.x-b.x, a.y-b.y);
++}
++geometry_msgs::Point calcRelativeCoordinate(const geometry_msgs::Point& a, const geometry_msgs::Pose& b) {
++    geometry_msgs::Point p; p.x=a.x-b.position.x; p.y=a.y-b.position.y; return p;
++}
++visualization_msgs::Marker displayNextWaypoint(geometry_msgs::Point p) {
++    visualization_msgs::Marker m; m.ns="next_waypoint_marker"; m.pose.position=p; return m;
++}
++visualization_msgs::Marker displayNextTarget(geometry_msgs::Point p) {
++    visualization_msgs::Marker m; m.ns="next_target_marker"; m.pose.position=p; return m;
++}
++visualization_msgs::Marker displaySearchRadius(geometry_msgs::Point, double) { return visualization_msgs::Marker(); }
++std::vector<geometry_msgs::Point> generateTrajectoryCircle(geometry_msgs::Point, geometry_msgs::Pose) { return {}; }
++visualization_msgs::Marker displayTrajectoryCircle(std::vector<geometry_msgs::Point>) {
++    visualization_msgs::Marker m; m.ns="trajectory_circle_marker"; return m;
++}
++visualization_msgs::Marker displayExpandWaypoints(const std::vector<autoware_msgs::Waypoint>&, int) {
++    return visualization_msgs::Marker();
++}
++enum class Mode { waypoint=0, dialog=1 };
++int enumToInteger(Mode m) { return static_cast<int>(m); }
++enum class LaneDirection { Forward, Backward, Error };
++LaneDirection getLaneDirection(const autoware_msgs::Lane&) { return LaneDirection::Forward; }
++double kmph2mps(double v) { return v/3.6; }
++double convertCurvatureToSteeringAngle(double wheelbase, double kappa) { return std::atan(wheelbase*kappa); }
++class PurePursuit {
++public:
++    std::vector<autoware_msgs::Waypoint> current_waypoints_;
++    geometry_msgs::Pose current_pose_;
++    geometry_msgs::Point next_target_position_;
++    int next_waypoint_number_=-1;
++    double lookahead_distance_=4, minimum_lookahead_distance_=6;
++    bool is_linear_interpolation_=false;
++    const double KAPPA_MIN_=1.0/9e10;
++    void getNextWaypoint() @NEXT_WAYPOINT@
++    bool canGetCurvature(double* output_kappa) @CAN_CURVATURE@
++    double calcCurvature(geometry_msgs::Point target) const @CALC_CURVATURE@
++    geometry_msgs::Point getPoseOfNextWaypoint() const @WAYPOINT_GETTER@
++    bool interpolateNextTarget(int, geometry_msgs::Point*) const {
++        throw std::runtime_error("This test uses the non-interpolated target path");
++    }
++    void setLookaheadDistance(double v) { lookahead_distance_=v; }
++    void setMinimumLookaheadDistance(double v) { minimum_lookahead_distance_=v; }
++    double getLookaheadDistance() const { return lookahead_distance_; }
++    void setCurrentWaypoints(const std::vector<autoware_msgs::Waypoint>& w) { current_waypoints_=w; }
++    std::vector<autoware_msgs::Waypoint> getCurrentWaypoints() const { return current_waypoints_; }
++    geometry_msgs::Pose getCurrentPose() const { return current_pose_; }
++    geometry_msgs::Point getPoseOfNextTarget() const { return next_target_position_; }
++};
++class PurePursuitNode {
++public:
++    PurePursuit pp_;
++    Health health;
++    Health* node_status_publisher_ptr_=&health;
++    Health* health_checker_ptr_=&health;
++    Publisher pub1_, pub2_, pub11_, pub12_, pub13_, pub15_, pub16_, pub17_, pub18_;
++    int LOOP_RATE_=20, param_flag_=0, velocity_source_=0, expand_size_=0;
++    bool is_pose_set_=true, is_velocity_set_=true, is_waypoint_set_=true, is_config_set_=true;
++    bool publishes_for_steering_robot_=true, add_virtual_end_waypoints_=false;
++    double current_linear_velocity_=1, command_linear_velocity_=2, wheel_base_=2.7;
++    double const_velocity_=5, const_lookahead_distance_=4, lookahead_distance_ratio_=2, minimum_lookahead_distance_=6;
++    LaneDirection direction_=LaneDirection::Forward;
++    void run() @RUN@
++    void callbackFromWayPoints(const autoware_msgs::LaneConstPtr& msg) @CALLBACK@
++    double computeLookaheadDistance() const @LOOKAHEAD@
++    double computeCommandVelocity() const @VELOCITY@
++    double computeCommandAccel() const @ACCELERATION@
++    int getSgn() const @SIGN@
++    void publishTwistStamped(const bool& can_get_curvature, const double& kappa) const @TWIST@
++    void publishControlCommandStamped(const bool& can_get_curvature, const double& kappa) const @CONTROL@
++    double computeAngularGravity(double v, double k) const { return v*v*k/9.80665; }
++    void publishDeviationCurrentPosition(const geometry_msgs::Point&, const std::vector<autoware_msgs::Waypoint>&) const {}
++    void connectVirtualLastWaypoints(autoware_msgs::Lane*, LaneDirection) {
++        throw std::runtime_error("This test does not use virtual end waypoints");
++    }
++};
++}
++using namespace waypoint_follower;
++void expect(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
++bool near(double a, double b) { return std::abs(a-b) < 1e-9; }
++std::vector<autoware_msgs::Waypoint> path(int count) {
++    std::vector<autoware_msgs::Waypoint> w(count);
++    for (int i=0; i<count; ++i) { w[i].pose.pose.position.x=10*(i+1); w[i].pose.pose.position.y=2; w[i].twist.twist.linear.x=2; }
++    return w;
++}
++void supply(PurePursuitNode& n, const std::vector<autoware_msgs::Waypoint>& w) {
++    std::shared_ptr<autoware_msgs::Lane> lane(new autoware_msgs::Lane()); lane->waypoints=w;
++    n.callbackFromWayPoints(lane);
++    n.is_pose_set_=n.is_velocity_set_=true;
++    ros::iterations=1;
++    n.run();
++    expect(!n.is_pose_set_ && !n.is_velocity_set_ && !n.is_waypoint_set_, "Input-consumed flags changed");
++}
++void expectZero(const PurePursuitNode& n) {
++    expect(n.pub1_.twists.back().twist.linear.x==0 && n.pub1_.twists.back().twist.angular.z==0, "No-path Twist must stay zero");
++    const auto& c=n.pub2_.controls.back().cmd;
++    expect(c.linear_velocity==0 && c.linear_acceleration==0 && c.steering_angle==0, "No-path control command must stay zero");
++    for (const auto* p : {&n.pub11_, &n.pub12_, &n.pub15_}) {
++        expect(p->markers.back().action==visualization_msgs::Marker::DELETE, "Old target marker was not cleared");
++        expect(p->markers.back().id==0 && p->markers.back().header.frame_id=="map", "Marker deletion key changed");
++        expect(p->markers.back().pose.orientation.w==1, "Deletion marker has an invalid orientation");
++    }
++}
++void tests() {
++    PurePursuitNode n;
++    supply(n, {}); expectZero(n);
++    supply(n, {}); expectZero(n);
++    supply(n, path(2));
++    expect(n.pub1_.twists.back().twist.linear.x==2, "Valid path velocity changed");
++    expect(near(n.pub2_.controls.back().cmd.linear_acceleration, 3/(2*std::hypot(20.0,2.0))), "Normal acceleration formula changed");
++    expect(n.pub11_.markers.back().action==visualization_msgs::Marker::ADD, "Valid target was not drawn");
++    supply(n, {}); expectZero(n);
++    expect(n.command_linear_velocity_==0, "Empty path reused old speed");
++    supply(n, path(2)); expect(n.pub1_.twists.back().twist.linear.x==2, "New valid path did not resume");
++    supply(n, path(1));
++    expect(n.pub1_.twists.back().twist.linear.x==2, "Valid single-point speed changed");
++    expect(n.pub2_.controls.back().cmd.linear_acceleration==0, "Single-point acceleration must be zero");
++    auto short_path=path(1); short_path[0].pose.pose.position.x=1; short_path[0].pose.pose.position.y=0;
++    supply(n, short_path); expectZero(n);
++    auto coincident=path(2); coincident[1].pose.pose.position=geometry_msgs::Point();
++    supply(n, coincident); expect(n.pub2_.controls.back().cmd.linear_acceleration==0, "Zero-distance acceleration must be zero");
++    coincident[1].pose.pose.position.x=1e-7;
++    n.pp_.setCurrentWaypoints(coincident); expect(n.computeCommandAccel()==0, "Near-zero distance is not guarded");
++    coincident[1].pose.pose.position.x=std::numeric_limits<double>::quiet_NaN();
++    n.pp_.setCurrentWaypoints(coincident); expect(n.computeCommandAccel()==0, "Invalid distance is not guarded");
++    n.pp_.setCurrentWaypoints(path(2)); n.current_linear_velocity_=std::numeric_limits<double>::infinity();
++    expect(n.computeCommandAccel()==0, "Invalid speed calculation is not guarded");
++    n.current_linear_velocity_=1; n.command_linear_velocity_=std::numeric_limits<double>::max();
++    expect(n.computeCommandAccel()==0, "Overflow is not guarded");
++    n.command_linear_velocity_=2; n.pp_.setCurrentWaypoints({}); expect(n.computeCommandAccel()==0, "Direct empty acceleration calculation crashed");
++    n.pp_.setCurrentWaypoints(path(1)); expect(n.computeCommandAccel()==0, "Direct single-point acceleration calculation crashed");
++    n.pp_.setCurrentWaypoints(path(2)); n.direction_=LaneDirection::Backward;
++    expect(near(n.computeCommandAccel(), (@DIRECTIONAL@ ? -1 : 1)*3/(2*std::hypot(20.0,2.0))), "Acceleration direction formula changed");
++    n.direction_=LaneDirection::Forward; n.publishes_for_steering_robot_=false;
++    auto count=n.pub2_.controls.size(); supply(n, {}); expect(n.pub2_.controls.size()==count, "Disabled control publisher was enabled");
++    auto marker_count=n.pub11_.markers.size(); auto twist_count=n.pub1_.twists.size();
++    ros::iterations=1; n.run();
++    expect(n.pub11_.markers.size()==marker_count && n.pub1_.twists.size()==twist_count, "Missing inputs unexpectedly published commands");
++}
++int main() {
++    try { tests(); std::cout << "empty/single-point/replanning and acceleration checks passed\n"; return 0; }
++    catch (const std::exception& error) { std::cerr << "pure-pursuit regression: " << error.what() << "\n"; return 1; }
++}
+diff --git a/waypoint_follower/test/test_pure_pursuit_path_regression.py b/waypoint_follower/test/test_pure_pursuit_path_regression.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..a2685b93f8e93ccca86dec217b6eb938814e2ceb
+--- /dev/null
++++ b/waypoint_follower/test/test_pure_pursuit_path_regression.py
+@@ -0,0 +1,80 @@
++"""Compile the real pure-pursuit loop and command methods without ROS (Python 3)."""
++import argparse
++import os
++from pathlib import Path
++import shutil
++import subprocess
++import sys
++import tempfile
++
++
++def block(text, marker):
++    start = text.index("{", text.index(marker))
++    end, depth = start + 1, 1
++    while depth:
++        depth += (text[end] == "{") - (text[end] == "}")
++        end += 1
++    return text[start:end]
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--compiler")
++    parser.add_argument("--baseline", nargs="?", const="all", choices=["all", "acceleration"],
++                        help="Test Git HEAD's full loop or acceleration method instead of the edited code")
++    args = parser.parse_args()
++    root = Path(__file__).resolve().parents[1]
++    older = (root / "nodes/pure_pursuit").is_dir()
++    source_dir = root / ("nodes/pure_pursuit" if older else "src")
++    header = source_dir / "pure_pursuit.h" if older else root / "include/pure_pursuit/pure_pursuit.h"
++    core_path = source_dir / "pure_pursuit_core.cpp"
++    core = core_path.read_text(encoding="utf-8")
++    if args.baseline:
++        repo = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=str(root)).decode().strip()
++        relative = core_path.relative_to(Path(repo)).as_posix()
++        original_core = subprocess.check_output(["git", "show", "HEAD:" + relative], cwd=repo).decode("utf-8")
++        if args.baseline == "all":
++            core = original_core
++    algorithm = (source_dir / "pure_pursuit.cpp").read_text(encoding="utf-8")
++    source = (root / "test/src/pure_pursuit_path_regression.cpp.in").read_text(encoding="utf-8")
++    replacements = {
++        "NEXT_WAYPOINT": block(algorithm, "void PurePursuit::getNextWaypoint()"),
++        "CAN_CURVATURE": block(algorithm, "bool PurePursuit::canGetCurvature("),
++        "CALC_CURVATURE": block(algorithm, "double PurePursuit::calcCurvature("),
++        "WAYPOINT_GETTER": block(header.read_text(encoding="utf-8"), "getPoseOfNextWaypoint() const"),
++        "RUN": block(core, "void PurePursuitNode::run()"),
++        "VELOCITY": block(core, "double PurePursuitNode::computeCommandVelocity() const"),
++        "ACCELERATION": block(core, "double PurePursuitNode::computeCommandAccel() const"),
++        "LOOKAHEAD": block(core, "double PurePursuitNode::computeLookaheadDistance() const"),
++        "TWIST": block(core, "void PurePursuitNode::publishTwistStamped("),
++        "CONTROL": block(core, "void PurePursuitNode::publishControlCommandStamped("),
++        "CALLBACK": block(core, "void PurePursuitNode::callbackFromWayPoints("),
++        "SIGN": "{ return 1; }" if older else block(core, "int PurePursuitNode::getSgn() const"),
++        "DIRECTIONAL": "false" if older else "true",
++    }
++    if args.baseline == "acceleration":
++        replacements["ACCELERATION"] = block(original_core, "double PurePursuitNode::computeCommandAccel() const")
++    for key, value in replacements.items():
++        source = source.replace("@" + key + "@", value)
++    compiler = args.compiler or shutil.which("g++") or shutil.which("clang++")
++    if not compiler and os.path.isfile("C:/msys64/mingw64/bin/g++.exe"):
++        compiler = "C:/msys64/mingw64/bin/g++.exe"
++    if not compiler:
++        parser.error("a C++11 compiler is required; set --compiler")
++    env = dict(os.environ)
++    env["PATH"] = str(Path(compiler).parent) + os.pathsep + env.get("PATH", "")
++    with tempfile.TemporaryDirectory(prefix="pure-pursuit-path-test-") as temporary:
++        cpp = Path(temporary) / "regression.cpp"
++        binary = Path(temporary) / ("regression.exe" if os.name == "nt" else "regression")
++        cpp.write_text(source, encoding="utf-8")
++        for command in ([compiler, "-std=c++11", "-Wall", "-Wextra", str(cpp), "-o", str(binary)], [str(binary)]):
++            result = subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
++            if result.returncode:
++                sys.stderr.write(result.stdout.decode("utf-8", "replace") + result.stderr.decode("utf-8", "replace"))
++                return 1
++        print(("waypoint_follower" if older else "pure_pursuit") + ": " + result.stdout.decode().strip())
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
